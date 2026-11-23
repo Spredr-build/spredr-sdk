@@ -1,10 +1,5 @@
 <p align="center">
-  <a href="https://spredr.cloud">
-    <picture>
-      <source media="(prefers-color-scheme: light)" srcset="https://spredr.cloud/branding/banner/github-social-1280x640.png">
-      <img src="https://spredr.cloud/branding/banner/github-social-dark-1280x640.png" alt="spredr: put your backends online" width="720">
-    </picture>
-  </a>
+  <a href="https://spredr.cloud"><img src="https://spredr.cloud/branding/share/home.jpg" alt="you push. spredr keeps it answering. Hosting for agents and APIs that serve your customers." width="720"></a>
 </p>
 
 <h1 align="center">@spredr/sdk</h1>

@@ -56,7 +56,9 @@ and by you to manage it (`Spredr`). [Three pieces, one agent](#three-pieces-one-
 
 - **A spredr account** ([spredr.cloud](https://spredr.cloud)) and its CLI: `curl -fsSL https://spredr.cloud/install | sh`,
   then `spredr login`.
-- **Node 22.12 or newer.** The SDK has no dependencies of its own.
+- **Node 22.12 or newer.** The SDK has no dependencies of its own. Writing in Python? The same SDK is on PyPI:
+  `pip install spredr` ([spredr for Python](https://spredr.cloud/docs/python)), and both run one shared contract
+  (`test/contract.json`).
 - **A Git repository** (GitHub or GitLab) with the agent's code: spredr builds it and runs it as a service.
 - **A key for the model you use**, kept as a variable of that service (`spredr vars set shop-agent ANTHROPIC_API_KEY=…`).
   spredr never calls the model for you and never sits between your agent and it.

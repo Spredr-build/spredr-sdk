@@ -20,7 +20,10 @@ export type { Context, Delivery } from './context.ts';
 
 export interface Manifest {
   description?: string;
-  tasks?: { kind: string; description?: string }[];
+  /** The kinds it takes. conversation: its owner can write to it from spredr's panel («New conversation») and the task
+   *  takes that message as its input; leave it out (or false) for a task only your own code calls, with input of its own
+   *  shape (a shop and a history, an order id). */
+  tasks?: { kind: string; description?: string; conversation?: boolean }[];
   /** The actions it asks about first; neverAuto: it asks every time, however often it was approved. */
   actions?: { name: string; neverAuto?: boolean }[];
   sleepAfterMinutes?: number | null;

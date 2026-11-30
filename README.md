@@ -239,6 +239,10 @@ new Agent({
   .listen();
 ```
 
+`tasks[].conversation: true` says its owner can write to that task from spredr's panel («New conversation»): the
+task then gets `{ text }` from there. Leave it out for a task only your own code calls with input of its own shape
+(like `reply` above, which wants a customer); the panel does not offer to write to it.
+
 Each task kind gets a handler. **What it returns is the task's result, and what it throws is its error.** To check
 the input before the handler runs, give `on()` a schema: zod, valibot, arktype or any
 [Standard Schema](https://standardschema.dev). A task whose input does not match fails, saying where.

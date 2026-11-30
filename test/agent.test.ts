@@ -25,6 +25,11 @@ test('it says hello with its manifest and the kinds it handles, the judge apart'
   assert.equal(ai.last('/agent/hello')?.headers['x-spredr-from'], 'ag_test');
 });
 
+test('a task says whether its owner can talk to it from the panel, and the hello carries it as said', async (t) => {
+  const { ai } = await running(t, { reply: () => 'ok', chat: () => 'hi' }, undefined, { tasks: [{ kind: 'reply', description: 'Answers a shop customer' }, { kind: 'chat', conversation: true }] });
+  assert.deepEqual((ai.last('/agent/hello')?.json as { tasks: unknown }).tasks, [{ kind: 'reply', description: 'Answers a shop customer' }, { kind: 'chat', conversation: true }]);
+});
+
 test('it answers /health, and nothing but tasks elsewhere', async (t) => {
   const { server } = await running(t, {});
   const address = server.address();

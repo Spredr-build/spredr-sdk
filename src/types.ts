@@ -193,6 +193,8 @@ export interface Step {
   /** What the call cost. Absent: spredr prices its tokens at its model's list price and marks it as an estimate. */
   costUsd?: number;
   ok?: boolean;
+  /** The sandbox it happened in, and what it did there (exec, write, read): ctx.sandbox() fills it. */
+  sandbox?: { id: string; action: string };
 }
 
 export interface Summary {

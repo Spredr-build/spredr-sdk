@@ -7,6 +7,7 @@
 // listen() is its own small server; handle() is the same thing inside a server you already run (start() says hello,
 // your server's shutdown calls close()).
 
+import type { KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { contextFor, PAUSED, type Context, type Delivery } from './context.ts';
 import { ConflictError } from './errors.ts';
@@ -94,6 +95,8 @@ const need = (value: string | undefined, name: string): string => {
 export class Agent<K extends Kinds = {}> {
   #manifest: Manifest;
   #id: string;
+  /** Its own key: it signs to ai, and to the task's sandboxes, which answer it alone. */
+  #signingKey: KeyObject;
   #client: Client;
   #verify: ReturnType<typeof aiVerifier>;
   #handlers = new Map<string, Run>();
@@ -110,7 +113,8 @@ export class Agent<K extends Kinds = {}> {
     this.#manifest = manifest;
     const clientOptions = { ...(fetch ? { fetch } : {}), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(maxRetries === undefined ? {} : { maxRetries }), ...(retryDelayMs === undefined ? {} : { retryDelayMs }) };
     this.#id = need(id, 'SPREDR_AGENT_ID');
-    this.#client = client(need(ai, 'SPREDR_AI_URL'), { from: this.#id, key: privateKeyOf(need(key, 'SPREDR_AGENT_KEY')) }, clientOptions);
+    this.#signingKey = privateKeyOf(need(key, 'SPREDR_AGENT_KEY'));
+    this.#client = client(need(ai, 'SPREDR_AI_URL'), { from: this.#id, key: this.#signingKey }, clientOptions);
     this.#verify = aiVerifier(need(aiKey, 'SPREDR_AI_KEY'));
     this.#log = log === false ? () => undefined : log ?? ((line) => console.log(`spredr agent · ${line}`));
     this.#graceMs = shutdownGraceMs ?? SHUTDOWN_GRACE_MS;
@@ -222,7 +226,7 @@ export class Agent<K extends Kinds = {}> {
     const started = Date.now();
     try {
       // everything the handler does, however deep, knows which task it is working on (tag.ts)
-      const ctx = contextFor(this.#client, delivery);
+      const ctx = contextFor(this.#client, delivery, { from: this.#id, key: this.#signingKey });
       try {
         outcome = { result: (await asTask(task.id, () => handler(task.input, ctx))) ?? null };
       } finally {

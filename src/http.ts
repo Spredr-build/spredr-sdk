@@ -80,7 +80,7 @@ async function failureOf(response: Response): Promise<SpredrError> {
   const raw = await response.text();
   const parsed = parseJson(raw);
   const message = (parsed.ok ? fieldOf(parsed.value, 'error') : '') || raw.slice(0, 300).trim() || `HTTP ${response.status}`;
-  return errorFor(response.status, message, parsed.ok ? fieldOf(parsed.value, 'trace') : '', retryAfterOf(response));
+  return errorFor(response.status, message, parsed.ok ? fieldOf(parsed.value, 'trace') : '', retryAfterOf(response), parsed.ok ? fieldOf(parsed.value, 'code') : '');
 }
 
 export function client(base: string, auth: Auth, options: ClientOptions = {}): Client {

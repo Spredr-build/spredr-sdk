@@ -1,0 +1,124 @@
+// ctx.sandbox() (decision 0030): opened through ai with the task and a key the same across runs, then talked to straight
+// at its machine, every request signed over its whole path (the sandbox's id in it) with the attempt it comes from;
+// every call a step that says where and what; and a refusal or a sandbox gone said as its own error, with its code.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import { SpredrError } from '../src/errors.ts';
+import { openSandbox, SandboxStopped, SandboxUnavailable, type SandboxDeps } from '../src/sandbox.ts';
+import type { Step } from '../src/types.ts';
+
+const ID = 'sbx_aaaaaaaaaaaaaaaaaaaa';
+const pair = generateKeyPairSync('ed25519');
+
+function world(options: { refuse?: SpredrError; boxAnswers?: (path: string) => Response } = {}) {
+  const asked: { method: string; path: string; body: unknown }[] = [];
+  const steps: Step[] = [];
+  const requests: { url: string; method: string; headers: Record<string, string>; body: string }[] = [];
+  const deps: SandboxDeps = {
+    client: {
+      async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+        asked.push({ method, path, body });
+        if (options.refuse) throw options.refuse;
+        const answer: unknown = method === 'POST' ? { sandbox: { id: ID, state: 'ready', kind: 'code', url: `https://box-1.box.spredr.test/${ID}` } } : null;
+        return answer as T;
+      },
+    },
+    taskPath: '/agent/tasks/task_1',
+    attempt: 2,
+    signer: { from: 'ag_support', key: pair.privateKey },
+    report: async (step) => { steps.push(step); },
+    fetch: async (input, init) => {
+      const url = String(input);
+      const headers = Object.fromEntries(Object.entries(init?.headers ?? {}).map(([name, value]) => [name, String(value)]));
+      const body = typeof init?.body === 'string' ? init.body : init?.body ? Buffer.from(init.body as Uint8Array).toString('utf8') : '';
+      requests.push({ url, method: init?.method ?? 'GET', headers, body });
+      const path = new URL(url).pathname;
+      if (options.boxAnswers) return options.boxAnswers(path);
+      if (path.endsWith('/exec')) return new Response(JSON.stringify({ exitCode: 0, stdout: 'ok\n', stderr: '', ms: 12, timedOut: false }));
+      if (path.endsWith('/files') && init?.method === 'GET') return new Response('hola');
+      return new Response(JSON.stringify({ path: '/work/x', bytes: 4 }));
+    },
+  };
+  return { deps, asked, steps, requests };
+}
+
+const signedOver = (request: { method: string; headers: Record<string, string>; body: string }, path: string): boolean => {
+  const text = [request.method, path, request.headers['x-spredr-time'], request.headers['x-spredr-nonce'], createHash('sha256').update(request.body).digest('hex')].join('\n');
+  return verify(null, Buffer.from(text), pair.publicKey, Buffer.from(request.headers['x-spredr-signature'] ?? '', 'base64'));
+};
+
+test('it opens through ai with the task\'s key for it, then signs every request over the sandbox\'s own path', async () => {
+  const { deps, asked, requests } = world();
+  const box = await openSandbox(deps, { kind: 'code', purpose: 'Run the tests' }, '1');
+  assert.deepEqual(asked[0], { method: 'POST', path: '/agent/tasks/task_1/sandboxes', body: { key: '1', kind: 'code', purpose: 'Run the tests' } });
+  const run = await box.exec('npm test', { cwd: 'app' });
+  assert.deepEqual([run.exitCode, run.stdout], [0, 'ok\n']);
+  const sent = requests[0];
+  assert.ok(sent);
+  assert.equal(sent.url, `https://box-1.box.spredr.test/${ID}/exec`);
+  assert.ok(signedOver(sent, `/${ID}/exec`), 'signed over its id and the door');
+  assert.equal(sent.headers['x-spredr-from'], 'ag_support');
+  assert.equal(sent.headers['x-spredr-attempt'], '2', 'the attempt it comes from');
+  assert.deepEqual(JSON.parse(sent.body), { command: 'npm test', cwd: 'app', timeoutSeconds: 60 });
+});
+
+test('every call is a step of the task: what it did there, and whether it went well', async () => {
+  const { deps, steps } = world({ boxAnswers: (path) => (path.endsWith('/exec') ? new Response(JSON.stringify({ exitCode: 1, stdout: '', stderr: 'FAIL src/a.test.ts', ms: 900, timedOut: false })) : new Response('hola')) });
+  const box = await openSandbox(deps, { kind: 'code' }, '1');
+  await box.exec('npm test', { title: 'Corre las pruebas' });
+  await box.readText('out/report.md');
+  assert.deepEqual(steps.map((step) => [step.name, step.ok, step.sandbox]), [
+    ['Corre las pruebas', false, { id: ID, action: 'exec' }],
+    ['out/report.md', true, { id: ID, action: 'read' }],
+  ]);
+  assert.match(steps[0]?.detail ?? '', /exit 1: FAIL/);
+});
+
+test('a refusal comes as SandboxUnavailable with its code', async () => {
+  const { deps } = world({ refuse: new SpredrError(402, 'Today\'s sandbox time is spent', 'trc_1', 'X05') });
+  await assert.rejects(openSandbox(deps, { kind: 'data' }, '1'), (error: unknown) => error instanceof SandboxUnavailable && error.code === 'X05' && error.status === 402);
+});
+
+test('a sandbox gone (its time ran out, stopped) comes as SandboxStopped, and is a failed step', async () => {
+  const { deps, steps } = world({ boxAnswers: () => new Response('No service answers on this address.\n', { status: 404 }) });
+  const box = await openSandbox(deps, { kind: 'code' }, '1');
+  await assert.rejects(box.exec('ls'), SandboxStopped);
+  assert.equal(steps[0]?.ok, false);
+});
+
+test('closing it goes through ai; one already gone closes quietly', async () => {
+  const { deps, asked } = world();
+  const box = await openSandbox(deps, { kind: 'code' }, '1');
+  await box.close();
+  assert.deepEqual(asked.at(-1), { method: 'DELETE', path: `/agent/tasks/task_1/sandboxes/${ID}`, body: undefined });
+});
+
+test('a Browser sandbox\'s Chrome: each action a signed step named by what it did, and one that cannot be done throws', async () => {
+  const said: unknown[] = [];
+  const { deps, steps } = world({ boxAnswers: (path) => {
+    if (!path.endsWith('/browser')) return new Response('{}');
+    return new Response(JSON.stringify(said.length === 4
+      ? { ok: false, page: 'file:///work/portal.html', pageTitle: 'Portal', frame: 3, name: '', text: '', error: 'nothing on the page matches «Salir»' }
+      : { ok: true, page: 'file:///work/portal.html', pageTitle: 'Portal', frame: said.length, name: 'Entrar', text: 'Hola', error: '' }));
+  } });
+  deps.fetch = ((inner) => async (input, init) => { if (String(input).endsWith('/browser')) said.push(JSON.parse(String(init?.body))); return inner(input, init); })(deps.fetch ?? fetch);
+  const box = await openSandbox(deps, { kind: 'browser' }, '1');
+  const web = box.browser();
+  assert.deepEqual(await web.goto('file:///work/portal.html'), { page: 'file:///work/portal.html', title: 'Portal', step: 1 });
+  await web.type({ selector: '#email' }, 'laura@example.com', { title: 'Escribe el correo' });
+  await web.click('Entrar');
+  await assert.rejects(web.click('Salir'), /nothing on the page matches/);
+  assert.deepEqual(said, [
+    { action: 'goto', url: 'file:///work/portal.html', title: 'Opens file:///work/portal.html' },
+    { action: 'type', text: 'laura@example.com', selector: '#email', title: 'Escribe el correo' },
+    { action: 'click', label: 'Entrar', title: 'Clicks «Entrar»' },
+    { action: 'click', label: 'Salir', title: 'Clicks «Salir»' },
+  ]);
+  assert.deepEqual(steps.map((step) => [step.name, step.ok, step.sandbox?.action]), [
+    ['Opens file:///work/portal.html', true, 'browser'], ['Escribe el correo', true, 'browser'], ['Clicks «Entrar»', true, 'browser'], ['Clicks «Salir»', false, 'browser'],
+  ]);
+  const code = await openSandbox(deps, { kind: 'code' }, '2');
+  assert.throws(() => code.browser(), /open one with kind 'browser'/);
+});

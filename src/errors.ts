@@ -8,12 +8,15 @@ export class SpredrError extends Error {
   readonly status: number;
   /** ai's trace id for this request, to quote when you write to spredr. */
   readonly trace: string;
+  /** A code that never changes, when the refusal has one (a sandbox's X05: no hours left); '' otherwise. */
+  readonly code: string;
 
-  constructor(status: number, message: string, trace = '') {
+  constructor(status: number, message: string, trace = '', code = '') {
     super(message);
     this.name = new.target.name;
     this.status = status;
     this.trace = trace;
+    this.code = code;
   }
 }
 
@@ -32,8 +35,8 @@ export class RateLimitError extends SpredrError {
   /** Seconds ai asked to wait, when it said. */
   readonly retryAfter: number | null;
 
-  constructor(status: number, message: string, trace = '', retryAfter: number | null = null) {
-    super(status, message, trace);
+  constructor(status: number, message: string, trace = '', retryAfter: number | null = null, code = '') {
+    super(status, message, trace, code);
     this.retryAfter = retryAfter;
   }
 }
@@ -74,9 +77,9 @@ export class PartError extends Error {
 const BY_STATUS = new Map<number, typeof SpredrError>([[400, BadRequestError], [401, AuthenticationError], [403, PermissionDeniedError], [404, NotFoundError], [409, ConflictError]]);
 
 /** The error for ai's answer: its status picks the class. */
-export function errorFor(status: number, message: string, trace: string, retryAfter: number | null): SpredrError {
-  if (status === 429) return new RateLimitError(status, message, trace, retryAfter);
-  if (status >= 500) return new InternalServerError(status, message, trace);
+export function errorFor(status: number, message: string, trace: string, retryAfter: number | null, code = ''): SpredrError {
+  if (status === 429) return new RateLimitError(status, message, trace, retryAfter, code);
+  if (status >= 500) return new InternalServerError(status, message, trace, code);
   const Class = BY_STATUS.get(status) ?? SpredrError;
-  return new Class(status, message, trace);
+  return new Class(status, message, trace, code);
 }

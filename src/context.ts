@@ -5,6 +5,8 @@
 // task, and ai takes the tenant from it: whatever the model is talked into, a task reaches its own tenant's memory and
 // no other's. A task it schedules (ctx.later) is for the same tenant and thread.
 
+import type { KeyObject } from 'node:crypto';
+import { openSandbox, type Sandbox, type SandboxOptions } from './sandbox.ts';
 import type { Client } from './http.ts';
 import { PartError, RateLimitError } from './errors.ts';
 import { query } from './http.ts';
@@ -83,6 +85,10 @@ export interface Context {
   files: SessionFile[];
   /** One of them, by id or by name, as its bytes and type: read inside this task, the way its code wants. */
   file(idOrName: string): Promise<{ data: Uint8Array; type: string; name: string }>;
+  /** A short-lived machine for this task, to run commands and read and write files in (sandbox.ts): opened by spredr on
+   *  a machine of its own, closed with the task. Asked again when the task runs again, it gives the same one while it
+   *  lives (its key is how many came before in this task, unless `key` names it). */
+  sandbox(options: SandboxOptions): Promise<Sandbox>;
   /** This tenant's memory (this task's): the agent's room is shared by all its tenants, each fact is one tenant's. */
   memory: {
     /** Done once per task, as track. The fact kept, or null when it was not (its room is full, or its tenant's share):
@@ -132,8 +138,9 @@ const STREAM_FLUSH_CHARS = 2_000;
 const STEPS_PER_REPORT = 50;
 const STEPS_FLUSH_MS = 250;
 
-export function contextFor(client: Client, delivery: Delivery): Context {
+export function contextFor(client: Client, delivery: Delivery, signer?: { from: string; key: KeyObject }): Context {
   const { task } = delivery;
+  let sandboxesAsked = 0;
   const call = client.call.bind(client);
   const began = Date.now();
   const path = `/agent/tasks/${encodeURIComponent(task.id)}`;
@@ -260,6 +267,11 @@ export function contextFor(client: Client, delivery: Delivery): Context {
     },
     async step(step) {
       await report(step);
+    },
+    sandbox(options) {
+      if (!signer) return Promise.reject(new Error('ctx.sandbox() needs the agent\'s own key: it is given to the handler of an Agent.'));
+      sandboxesAsked += 1;
+      return openSandbox({ client, taskPath: path, attempt: task.attempt, signer, report }, options, options.key ?? String(sandboxesAsked));
     },
     track: (kind, name, work, usage) => once(kind, name, name, work, (value) => (usage ? usage(value) : {})),
     model: (work, name) => once('model', name ?? '', (value) => name ?? usageOf(value).model ?? 'model', work, usageOf),

@@ -1,0 +1,223 @@
+// A task's sandbox (ctx.sandbox): a short-lived machine for this task, to run commands and read and write files in it.
+// spredr opens it on a machine of its own (never beside anyone's services), closed to the network for now, with no keys
+// of yours inside, and ends it when the task ends, when its time is up, or when it sits idle.
+//
+//   const box = await ctx.sandbox({ kind: 'code', purpose: 'Run the tests' });
+//   const run = await box.exec('npm test', { cwd: 'app' });       // { exitCode, stdout, stderr, ms, timedOut }
+//   await box.write('data.csv', csv);
+//   const report = await box.readText('out/report.md');
+//   await box.close();                                              // or it closes with the task
+//
+// A Browser sandbox (kind: 'browser') drives its own Chrome: the person in the panel watches it live and every step
+// is kept as a picture with where the pointer was.
+//
+//   const web = box.browser();
+//   await web.goto('file:///work/portal.html');
+//   await web.type({ selector: '#email' }, 'laura@example.com');
+//   await web.click('Entrar');                                      // by the words it shows, or { selector }
+//   const page = await web.text();
+//
+// Every call is a step of the task, with what it did: the panel shows it in the sandbox's own page. The same call in a
+// task that runs again (after a question, a retry) gives the same sandbox while it lives: its key is how many came
+// before in this task, unless you name it. Talking to it goes straight to its machine, signed with your agent's key:
+// nobody but your agent can use it.
+
+import type { KeyObject } from 'node:crypto';
+import { SpredrError } from './errors.ts';
+import type { Client } from './http.ts';
+import { signedHeaders } from './sign.ts';
+import type { Step } from './types.ts';
+
+export type SandboxKind = 'data' | 'code' | 'browser';
+
+export interface SandboxOptions {
+  /** data: files and tables, never any network. code: run and test code. browser: a headless Chrome (soon). */
+  kind: SandboxKind;
+  /** small, medium or large; your agent's settings in spredr otherwise. Never past what its plan allows. */
+  size?: 'small' | 'medium' | 'large';
+  /** The most minutes it may live; your agent's settings otherwise, never past the plan's. */
+  minutes?: number;
+  /** What it is for, in words: what the panel lists it as. The task's title otherwise. */
+  purpose?: string;
+  /** Your name for it, so the same call gives the same sandbox; how many came before in this task otherwise. */
+  key?: string;
+}
+
+export interface ExecResult { exitCode: number; stdout: string; stderr: string; ms: number; timedOut: boolean }
+
+/** What to act on in the page: the words it shows («Entrar»), or a CSS selector. */
+export type BrowserTarget = string | { selector: string } | { label: string };
+/** Where the browser is after a step, and the step's number in the recording. */
+export interface BrowserPage { page: string; title: string; step: number | null }
+export type BrowserKey = 'Enter' | 'Tab' | 'Escape' | 'Backspace' | 'ArrowDown' | 'ArrowUp';
+
+/** A Browser sandbox's Chrome. Each call is a step of the task (named by `title`, or by what it did) and a picture in
+ *  the sandbox's recording; one that cannot be done (nothing matches what to click) throws, its step marked failed. */
+export interface SandboxBrowser {
+  goto(url: string, options?: { title?: string }): Promise<BrowserPage>;
+  click(target: BrowserTarget, options?: { title?: string }): Promise<BrowserPage>;
+  /** Types into `target` (clicked first), or where the focus is when there is none. */
+  type(target: BrowserTarget | null, text: string, options?: { title?: string }): Promise<BrowserPage>;
+  press(key: BrowserKey, options?: { title?: string }): Promise<BrowserPage>;
+  /** The page's text, or one part of it (a CSS selector). */
+  text(selector?: string, options?: { title?: string }): Promise<string>;
+  /** A picture of the page as it is, kept as a step. */
+  look(title?: string): Promise<BrowserPage>;
+}
+
+export interface Sandbox {
+  readonly id: string;
+  readonly kind: SandboxKind;
+  /** Runs a command in bash, in /work (or `cwd` under it), at most `timeoutSeconds` (60 by default, 600 at most). */
+  exec(command: string, options?: { cwd?: string; env?: Record<string, string>; timeoutSeconds?: number; title?: string }): Promise<ExecResult>;
+  write(path: string, data: string | Uint8Array, options?: { title?: string }): Promise<void>;
+  read(path: string, options?: { title?: string }): Promise<Uint8Array>;
+  readText(path: string, options?: { title?: string }): Promise<string>;
+  /** Its Chrome: only a Browser sandbox has one. */
+  browser(): SandboxBrowser;
+  /** Ends it now (otherwise it ends with the task, at its time, or when idle). */
+  close(): Promise<void>;
+}
+
+/** It could not be opened: no hours left (X05), as many open as the plan allows (X07), a kind that is off (X08), or no
+ *  room right now (X06, try again in a moment). `code` says which. */
+export class SandboxUnavailable extends SpredrError {}
+/** It is gone: its time ran out, it sat idle, its owner stopped it, or its machine went away. Open another. */
+export class SandboxStopped extends SpredrError {}
+
+interface Opened { sandbox: { id: string; state: string; kind: string; url: string } }
+
+export interface SandboxDeps {
+  client: Pick<Client, 'call'>;
+  /** /agent/tasks/<id> */
+  taskPath: string;
+  attempt: number;
+  signer: { from: string; key: KeyObject };
+  report(step: Step): Promise<void>;
+  fetch?: typeof fetch;
+  /** Milliseconds a call to the sandbox may take beyond its command's own time. */
+  slackMs?: number;
+}
+
+const OPEN_TRIES = 3;
+const DEFAULT_EXEC_S = 60;
+
+const isOpened = (value: unknown): value is Opened =>
+  typeof value === 'object' && value !== null && 'sandbox' in value && typeof value.sandbox === 'object' && value.sandbox !== null && 'id' in value.sandbox && typeof value.sandbox.id === 'string';
+
+/** Opens (or finds again) a sandbox for the task: spredr may take a few seconds to have it answering. */
+export async function openSandbox(deps: SandboxDeps, options: SandboxOptions, key: string): Promise<Sandbox> {
+  let opened: Opened | null = null;
+  for (let tries = 0; tries < OPEN_TRIES && !opened?.sandbox.url; tries += 1) {
+    try {
+      const answer: unknown = await deps.client.call('POST', `${deps.taskPath}/sandboxes`, { key, kind: options.kind, ...(options.size ? { size: options.size } : {}), ...(options.minutes ? { minutes: options.minutes } : {}), ...(options.purpose ? { purpose: options.purpose } : {}) });
+      if (isOpened(answer)) opened = answer;
+    } catch (error) {
+      if (error instanceof SpredrError && error.code) throw new SandboxUnavailable(error.status, error.message, error.trace, error.code);
+      throw error;
+    }
+  }
+  if (!opened?.sandbox.url) throw new SandboxUnavailable(503, 'The sandbox did not start in time: try again in a moment.', '', 'X06');
+  return sandboxAt(deps, opened.sandbox.id, opened.sandbox.url, options.kind);
+}
+
+/** How long one browser step may take in the sandbox (a page that loads slowly, a pointer that glides). */
+const BROWSER_MS = 60_000;
+
+type BrowserCall = (name: string, asked: Record<string, string>) => Promise<BrowserPage & { text: string }>;
+
+const targetOf = (target: BrowserTarget): { selector?: string; label?: string; said: string } =>
+  typeof target === 'string' ? { label: target, said: target } : 'selector' in target ? { selector: target.selector, said: target.selector } : { label: target.label, said: target.label };
+
+function browserOf(call: BrowserCall): SandboxBrowser {
+  const page = async (name: string, asked: Record<string, string>): Promise<BrowserPage> => {
+    const { page: at, title, step } = await call(name, asked);
+    return { page: at, title, step };
+  };
+  const pick = (target: BrowserTarget): Record<string, string> => {
+    const { said: _said, ...rest } = targetOf(target);
+    return Object.fromEntries(Object.entries(rest).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+  };
+  return {
+    goto: (url, options = {}) => page(options.title ?? `Opens ${url}`, { action: 'goto', url }),
+    click: (target, options = {}) => page(options.title ?? `Clicks «${targetOf(target).said}»`, { action: 'click', ...pick(target) }),
+    type: (target, text, options = {}) => page(options.title ?? (target ? `Types in «${targetOf(target).said}»` : 'Types'), { action: 'type', text, ...(target ? pick(target) : {}) }),
+    press: (key, options = {}) => page(options.title ?? `Presses ${key}`, { action: 'press', key }),
+    text: async (selector, options = {}) => (await call(options.title ?? 'Reads the page', { action: 'text', ...(selector ? { selector } : {}) })).text,
+    look: (title) => page(title ?? 'Looks at the page', { action: 'look' }),
+  };
+}
+
+function sandboxAt(deps: SandboxDeps, id: string, url: string, kind: SandboxKind): Sandbox {
+  const fetcher = deps.fetch ?? globalThis.fetch;
+  const base = url.replace(/\/+$/, '');
+  const prefix = new URL(base).pathname;
+  const slackMs = deps.slackMs ?? 15_000;
+
+  /** One signed request to the sandbox: the whole path is signed, its id in it, so it opens this sandbox and no other. */
+  async function ask(method: 'GET' | 'POST' | 'PUT', rest: string, body: string | Uint8Array, timeoutMs: number): Promise<Response> {
+    const path = `${prefix}${rest}`;
+    const headers = { ...signedHeaders(deps.signer.from, deps.signer.key, method, path, body), 'x-spredr-attempt': String(deps.attempt), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) };
+    let response: Response;
+    try {
+      response = await fetcher(`${base}${rest}`, { method, headers, ...(method === 'GET' ? {} : { body: typeof body === 'string' ? body : new Uint8Array(body) }), signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) {
+      throw new SandboxStopped(0, `The sandbox ${id} did not answer: it may have ended (${error instanceof Error ? error.message : String(error)}).`);
+    }
+    if (response.ok) return response;
+    const text = await response.text().catch(() => '');
+    if (response.status === 404 || response.status === 502 || response.status === 503) throw new SandboxStopped(response.status, `The sandbox ${id} is gone: open another.`);
+    throw new SpredrError(response.status, `The sandbox ${id} said ${String(response.status)}: ${text.slice(0, 300)}`);
+  }
+
+  /** Runs one call and says it as a step: what it did there, and how it went. */
+  async function stepped<T>(action: string, name: string, work: () => Promise<T>, ok: (value: T) => boolean = () => true, detail: (value: T) => string = () => ''): Promise<T> {
+    const started = Date.now();
+    try {
+      const value = await work();
+      await deps.report({ kind: 'tool', name: name.slice(0, 200), ms: Date.now() - started, ok: ok(value), detail: detail(value).slice(0, 300), sandbox: { id, action } });
+      return value;
+    } catch (error) {
+      await deps.report({ kind: 'tool', name: name.slice(0, 200), ms: Date.now() - started, ok: false, detail: (error instanceof Error ? error.message : String(error)).slice(0, 300), sandbox: { id, action } });
+      throw error;
+    }
+  }
+
+  return {
+    id,
+    kind,
+    exec(command, options = {}) {
+      const seconds = Math.min(600, Math.max(1, options.timeoutSeconds ?? DEFAULT_EXEC_S));
+      return stepped('exec', options.title ?? command, async () => {
+        const response = await ask('POST', '/exec', JSON.stringify({ command, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.env ? { env: options.env } : {}), timeoutSeconds: seconds }), seconds * 1000 + slackMs);
+        const run: unknown = await response.json();
+        const field = (name: string): unknown => (typeof run === 'object' && run !== null ? Object.entries(run).find(([key]) => key === name)?.[1] : undefined);
+        return { exitCode: Number(field('exitCode') ?? 1), stdout: String(field('stdout') ?? ''), stderr: String(field('stderr') ?? ''), ms: Number(field('ms') ?? 0), timedOut: field('timedOut') === true };
+      }, (run) => run.exitCode === 0, (run) => (run.exitCode === 0 ? '' : `exit ${String(run.exitCode)}${run.timedOut ? ' (timed out)' : ''}${run.stderr.trim() ? `: ${run.stderr.trim().slice(-240)}` : ''}`));
+    },
+    write(path, data, options = {}) {
+      const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+      return stepped('write', options.title ?? path, async () => { await ask('PUT', `/files?path=${encodeURIComponent(path)}`, bytes, slackMs * 2); }, () => true, () => `${String(bytes.length)} bytes`);
+    },
+    read(path, options = {}) {
+      return stepped('read', options.title ?? path, async () => new Uint8Array(await (await ask('GET', `/files?path=${encodeURIComponent(path)}`, '', slackMs * 2)).arrayBuffer()), () => true, (bytes) => `${String(bytes.length)} bytes`);
+    },
+    async readText(path, options = {}) {
+      return new TextDecoder().decode(await this.read(path, options));
+    },
+    browser() {
+      if (kind !== 'browser') throw new SpredrError(400, `The sandbox ${id} is a ${kind} sandbox: open one with kind 'browser' to have a browser.`);
+      return browserOf((name, asked) => stepped('browser', name, async () => {
+        const answer: unknown = await (await ask('POST', '/browser', JSON.stringify({ ...asked, title: name }), BROWSER_MS + slackMs)).json();
+        const field = (key: string): unknown => (typeof answer === 'object' && answer !== null ? Object.entries(answer).find(([one]) => one === key)?.[1] : undefined);
+        if (field('ok') !== true) throw new SpredrError(422, String(field('error') ?? 'The browser could not do that.'));
+        return { page: String(field('page') ?? ''), title: String(field('pageTitle') ?? ''), step: typeof field('frame') === 'number' ? Number(field('frame')) : null, text: String(field('text') ?? '') };
+      }));
+    },
+    async close() {
+      await deps.client.call('DELETE', `${deps.taskPath}/sandboxes/${encodeURIComponent(id)}`).catch((error: unknown) => {
+        if (!(error instanceof SpredrError && error.status === 404)) throw error;
+      });
+    },
+  };
+}

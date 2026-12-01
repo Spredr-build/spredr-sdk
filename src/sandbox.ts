@@ -106,7 +106,11 @@ export interface SandboxDeps {
   slackMs?: number;
 }
 
-const OPEN_TRIES = 3;
+/** How long an open keeps asking for its sandbox (the same key: the same sandbox) while it starts: when no machine has
+ *  room, spredr buys one (about three minutes) and places it there. Each ask is held at most ~30 s by spredr. */
+const OPEN_WAIT_MS = 8 * 60_000;
+/** Between two asks that came back at once, so a quick answer never turns into a tight loop. */
+const OPEN_PAUSE_MS = 2_000;
 const DEFAULT_EXEC_S = 60;
 
 const isOpened = (value: unknown): value is Opened =>
@@ -115,7 +119,9 @@ const isOpened = (value: unknown): value is Opened =>
 /** Opens (or finds again) a sandbox for the task: spredr may take a few seconds to have it answering. */
 export async function openSandbox(deps: SandboxDeps, options: SandboxOptions, key: string): Promise<Sandbox> {
   let opened: Opened | null = null;
-  for (let tries = 0; tries < OPEN_TRIES && !opened?.sandbox.url; tries += 1) {
+  const deadline = Date.now() + OPEN_WAIT_MS;
+  for (let first = true; !opened?.sandbox.url && (first || Date.now() < deadline); first = false) {
+    const asked = Date.now();
     try {
       const answer: unknown = await deps.client.call('POST', `${deps.taskPath}/sandboxes`, { key, kind: options.kind, ...(options.size ? { size: options.size } : {}), ...(options.minutes ? { minutes: options.minutes } : {}), ...(options.purpose ? { purpose: options.purpose } : {}) });
       if (isOpened(answer)) opened = answer;
@@ -123,6 +129,7 @@ export async function openSandbox(deps: SandboxDeps, options: SandboxOptions, ke
       if (error instanceof SpredrError && error.code) throw new SandboxUnavailable(error.status, error.message, error.trace, error.code);
       throw error;
     }
+    if (!opened?.sandbox.url && Date.now() - asked < OPEN_PAUSE_MS) await new Promise((done) => setTimeout(done, OPEN_PAUSE_MS));
   }
   if (!opened?.sandbox.url) throw new SandboxUnavailable(503, 'The sandbox did not start in time: try again in a moment.', '', 'X06');
   return sandboxAt(deps, opened.sandbox.id, opened.sandbox.url, options.kind);

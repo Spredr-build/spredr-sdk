@@ -338,6 +338,46 @@ import { currentTask } from '@spredr/sdk';
 const log = pino({ mixin: () => ({ task: currentTask() ?? undefined }) });
 ```
 
+### A sandbox for a task
+
+A task can open a short-lived machine of its own to run commands, read and write files, or drive a browser. spredr
+opens it on a machine apart from every service (gVisor, no capabilities, a read-only root), ends it when the task
+ends, when its time is up or when it sits idle, and shows each step in the agent's Sandbox page. Its kinds: `data`
+(files and tables, never any network), `code` and `browser`.
+
+```ts
+agent.on('report', async (input, ctx) => {
+  const box = await ctx.sandbox({ kind: 'code', purpose: 'Run the tests' });
+  const run = await box.exec('npm test', { cwd: 'app' });     // { exitCode, stdout, stderr, ms, timedOut }
+  await box.write('data.csv', csv);
+  const report = await box.readText('out/report.md');
+  await box.close();                                            // or it closes with the task
+  return { passed: run.exitCode === 0, report };
+});
+```
+
+It reaches only the sites on the agent's list (its Sandbox settings in spredr); everything else is refused and shown
+there with «Allow». A model is reached with the agent's own key added on the way out: inside the sandbox
+`ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` point at it, and the key never enters the sandbox.
+
+A `browser` sandbox drives its own Chrome. The person in the panel watches it live, and every step is kept as a
+picture with where the pointer was. A site password saved in spredr is typed by the browser and never reaches your
+code:
+
+```ts
+import { secret } from '@spredr/sdk';
+
+const web = (await ctx.sandbox({ kind: 'browser', purpose: 'Download the invoices' })).browser();
+await web.goto('https://portal.acme.com/login');
+await web.type({ selector: '#user' }, 'billing@acme.com');
+await web.type({ selector: '#password' }, secret('acme'));    // saved in the agent's Sandbox settings
+await web.click('Sign in');                                    // by the words it shows, or { selector }
+const total = await web.text('#total');
+```
+
+A sandbox that cannot open throws `SandboxUnavailable` with its code (no hours left, as many open as the plan
+allows, a kind that is off, or no room right now: try again in a moment); one that is gone throws `SandboxStopped`.
+
 ## Your backend
 
 ```ts

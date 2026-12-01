@@ -15,6 +15,8 @@
 //   await web.goto('file:///work/portal.html');
 //   await web.type({ selector: '#email' }, 'laura@example.com');
 //   await web.click('Entrar');                                      // by the words it shows, or { selector }
+//   await web.type({ selector: '#password' }, secret('acme'));       // a site password saved in spredr: typed for you,
+//                                                                   // never seen by your code
 //   const page = await web.text();
 //
 // Every call is a step of the task, with what it did: the panel shows it in the sandbox's own page. The same call in a
@@ -51,13 +53,18 @@ export type BrowserTarget = string | { selector: string } | { label: string };
 export interface BrowserPage { page: string; title: string; step: number | null }
 export type BrowserKey = 'Enter' | 'Tab' | 'Escape' | 'Backspace' | 'ArrowDown' | 'ArrowUp';
 
+/** A site password saved in spredr (the agent's Sandbox settings), by its name. The browser types it; it never reaches
+ *  your code, and spredr wipes it from anything the browser says back. Only into a page of a site on its list. */
+export interface SavedSecret { readonly secret: string }
+export const secret = (name: string): SavedSecret => ({ secret: name });
+
 /** A Browser sandbox's Chrome. Each call is a step of the task (named by `title`, or by what it did) and a picture in
  *  the sandbox's recording; one that cannot be done (nothing matches what to click) throws, its step marked failed. */
 export interface SandboxBrowser {
   goto(url: string, options?: { title?: string }): Promise<BrowserPage>;
   click(target: BrowserTarget, options?: { title?: string }): Promise<BrowserPage>;
   /** Types into `target` (clicked first), or where the focus is when there is none. */
-  type(target: BrowserTarget | null, text: string, options?: { title?: string }): Promise<BrowserPage>;
+  type(target: BrowserTarget | null, text: string | SavedSecret, options?: { title?: string }): Promise<BrowserPage>;
   press(key: BrowserKey, options?: { title?: string }): Promise<BrowserPage>;
   /** The page's text, or one part of it (a CSS selector). */
   text(selector?: string, options?: { title?: string }): Promise<string>;
@@ -141,7 +148,11 @@ function browserOf(call: BrowserCall): SandboxBrowser {
   return {
     goto: (url, options = {}) => page(options.title ?? `Opens ${url}`, { action: 'goto', url }),
     click: (target, options = {}) => page(options.title ?? `Clicks «${targetOf(target).said}»`, { action: 'click', ...pick(target) }),
-    type: (target, text, options = {}) => page(options.title ?? (target ? `Types in «${targetOf(target).said}»` : 'Types'), { action: 'type', text, ...(target ? pick(target) : {}) }),
+    type: (target, text, options = {}) => {
+      const what: Record<string, string> = typeof text === 'string' ? { text } : { secret: text.secret };
+      const name = options.title ?? (typeof text === 'string' ? (target ? `Types in «${targetOf(target).said}»` : 'Types') : `Types the saved password «${text.secret}»`);
+      return page(name, { action: 'type', ...what, ...(target ? pick(target) : {}) });
+    },
     press: (key, options = {}) => page(options.title ?? `Presses ${key}`, { action: 'press', key }),
     text: async (selector, options = {}) => (await call(options.title ?? 'Reads the page', { action: 'text', ...(selector ? { selector } : {}) })).text,
     look: (title) => page(title ?? 'Looks at the page', { action: 'look' }),

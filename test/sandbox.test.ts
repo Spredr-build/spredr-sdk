@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { SpredrError } from '../src/errors.ts';
-import { openSandbox, SandboxStopped, SandboxUnavailable, type SandboxDeps } from '../src/sandbox.ts';
+import { openSandbox, SandboxStopped, SandboxUnavailable, secret, type SandboxDeps } from '../src/sandbox.ts';
 import type { Step } from '../src/types.ts';
 
 const ID = 'sbx_aaaaaaaaaaaaaaaaaaaa';
@@ -121,4 +121,14 @@ test('a Browser sandbox\'s Chrome: each action a signed step named by what it di
   ]);
   const code = await openSandbox(deps, { kind: 'code' }, '2');
   assert.throws(() => code.browser(), /open one with kind 'browser'/);
+});
+
+test('secret(): the browser is told which saved password to type, never the password, and the step says so', async () => {
+  const said: unknown[] = [];
+  const { deps, steps } = world({ boxAnswers: () => new Response(JSON.stringify({ ok: true, page: 'https://portal.acme.test/login', pageTitle: 'Acme', frame: 1, name: 'Contraseña', text: '', error: '' })) });
+  deps.fetch = ((inner) => async (input, init) => { if (String(input).endsWith('/browser')) said.push(JSON.parse(String(init?.body))); return inner(input, init); })(deps.fetch ?? fetch);
+  const box = await openSandbox(deps, { kind: 'browser' }, '1');
+  await box.browser().type({ selector: '#password' }, secret('acme'));
+  assert.deepEqual(said, [{ action: 'type', secret: 'acme', selector: '#password', title: 'Types the saved password «acme»' }]);
+  assert.equal(steps.at(-1)?.name, 'Types the saved password «acme»');
 });

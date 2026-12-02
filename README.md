@@ -356,6 +356,11 @@ agent.on('report', async (input, ctx) => {
 });
 ```
 
+`ctx.sandbox()` comes back at once: spredr starts the sandbox while your agent goes on (calling its model, reading its
+input), and the first call to it waits until it answers. Open it as soon as you know you will need it, and the wait is
+gone by the time you use it. Its time counts from that first call, not from the open. Opening is a step of its own,
+«Opens a computer», with how long it took.
+
 It reaches only the sites on the agent's list (its Sandbox settings in spredr); everything else is refused and shown
 there with «Allow». A model is reached with the agent's own key added on the way out: inside the sandbox
 `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` point at it, and the key never enters the sandbox.
@@ -376,7 +381,8 @@ const total = await web.text('#total');
 ```
 
 A sandbox that cannot open throws `SandboxUnavailable` with its code (no hours left, as many open as the plan
-allows, a kind that is off, or no room right now: try again in a moment); one that is gone throws `SandboxStopped`.
+allows, a kind that is off, or no room right now: try again in a moment) from its first call, or from
+`await box.ready()` if you want to know before; one that is gone throws `SandboxStopped`.
 
 ## Your backend
 

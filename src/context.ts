@@ -271,7 +271,7 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
     sandbox(options) {
       if (!signer) return Promise.reject(new Error('ctx.sandbox() needs the agent\'s own key: it is given to the handler of an Agent.'));
       sandboxesAsked += 1;
-      return openSandbox({ client, taskPath: path, attempt: task.attempt, signer, report }, options, options.key ?? String(sandboxesAsked));
+      return Promise.resolve(openSandbox({ client, taskPath: path, attempt: task.attempt, signer, report }, options, options.key ?? String(sandboxesAsked)));
     },
     track: (kind, name, work, usage) => once(kind, name, name, work, (value) => (usage ? usage(value) : {})),
     model: (work, name) => once('model', name ?? '', (value) => name ?? usageOf(value).model ?? 'model', work, usageOf),

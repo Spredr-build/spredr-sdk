@@ -2,7 +2,7 @@
 // spredr opens it on a machine of its own (never beside anyone's services), closed to the network for now, with no keys
 // of yours inside, and ends it when the task ends, when its time is up, or when it sits idle.
 //
-//   const box = await ctx.sandbox({ kind: 'code', purpose: 'Run the tests' });
+//   const box = await ctx.sandbox({ kind: 'code', purpose: 'Run the tests' });   // at once: it starts while you go on
 //   const run = await box.exec('npm test', { cwd: 'app' });       // { exitCode, stdout, stderr, ms, timedOut }
 //   await box.write('data.csv', csv);
 //   const report = await box.readText('out/report.md');
@@ -73,6 +73,7 @@ export interface SandboxBrowser {
 }
 
 export interface Sandbox {
+  /** Its id, once spredr answered the open ('' until then: `await box.ready()` to be sure). */
   readonly id: string;
   readonly kind: SandboxKind;
   /** Runs a command in bash, in /work (or `cwd` under it), at most `timeoutSeconds` (60 by default, 600 at most). */
@@ -80,6 +81,9 @@ export interface Sandbox {
   write(path: string, data: string | Uint8Array, options?: { title?: string }): Promise<void>;
   read(path: string, options?: { title?: string }): Promise<Uint8Array>;
   readText(path: string, options?: { title?: string }): Promise<string>;
+  /** Waits until it answers. Never needed: the first call waits for it. It throws what the open could not do
+   *  (SandboxUnavailable: no hours, too many open, a kind turned off, no room). */
+  ready(): Promise<void>;
   /** Its Chrome: only a Browser sandbox has one. */
   browser(): SandboxBrowser;
   /** Ends it now (otherwise it ends with the task, at its time, or when idle). */
@@ -93,6 +97,8 @@ export class SandboxUnavailable extends SpredrError {}
 export class SandboxStopped extends SpredrError {}
 
 interface Opened { sandbox: { id: string; state: string; kind: string; url: string } }
+/** Where an open sandbox answers. */
+interface Where { id: string; url: string }
 
 export interface SandboxDeps {
   client: Pick<Client, 'call'>;
@@ -116,8 +122,29 @@ const DEFAULT_EXEC_S = 60;
 const isOpened = (value: unknown): value is Opened =>
   typeof value === 'object' && value !== null && 'sandbox' in value && typeof value.sandbox === 'object' && value.sandbox !== null && 'id' in value.sandbox && typeof value.sandbox.id === 'string';
 
-/** Opens (or finds again) a sandbox for the task: spredr may take a few seconds to have it answering. */
-export async function openSandbox(deps: SandboxDeps, options: SandboxOptions, key: string): Promise<Sandbox> {
+/** The step an open is: how long its computer took to answer. */
+const OPEN_STEP = 'Opens a computer';
+
+/** Opens (or finds again) a sandbox for the task, and gives it back at once: spredr starts it while your agent goes on
+ *  (thinking, calling its model), and its first call waits for it. What the open could not do (no hours, too many open)
+ *  comes out of that first call, or of `ready()`. The opening is a step of its own: how long the computer took. */
+export function openSandbox(deps: SandboxDeps, options: SandboxOptions, key: string): Sandbox {
+  const asked = Date.now();
+  const opening = askUntilPlaced(deps, options, key).then(async (box) => {
+    await deps.report({ kind: 'tool', name: OPEN_STEP, ms: Date.now() - asked, ok: true, detail: `${options.kind}${options.size ? `, ${options.size}` : ''}`, sandbox: { id: box.id, action: 'open' } });
+    return box;
+  }, async (error: unknown) => {
+    // it could not open: a failed step that says why (no hours, too many open), before the call that needed it throws
+    await deps.report({ kind: 'tool', name: OPEN_STEP, ms: Date.now() - asked, ok: false, detail: (error instanceof Error ? error.message : String(error)).slice(0, 300) });
+    throw error;
+  });
+  // one opened and never used must not end the process with an unhandled rejection: its calls say what went wrong
+  opening.catch(() => undefined);
+  return sandboxAt(deps, opening, options.kind);
+}
+
+
+async function askUntilPlaced(deps: SandboxDeps, options: SandboxOptions, key: string): Promise<Where> {
   let opened: Opened | null = null;
   const deadline = Date.now() + OPEN_WAIT_MS;
   for (let first = true; !opened?.sandbox.url && (first || Date.now() < deadline); first = false) {
@@ -132,7 +159,7 @@ export async function openSandbox(deps: SandboxDeps, options: SandboxOptions, ke
     if (!opened?.sandbox.url && Date.now() - asked < OPEN_PAUSE_MS) await new Promise((done) => setTimeout(done, OPEN_PAUSE_MS));
   }
   if (!opened?.sandbox.url) throw new SandboxUnavailable(503, 'The sandbox did not start in time: try again in a moment.', '', 'X06');
-  return sandboxAt(deps, opened.sandbox.id, opened.sandbox.url, options.kind);
+  return { id: opened.sandbox.id, url: opened.sandbox.url };
 }
 
 /** How long one browser step may take in the sandbox (a page that loads slowly, a pointer that glides). */
@@ -166,15 +193,18 @@ function browserOf(call: BrowserCall): SandboxBrowser {
   };
 }
 
-function sandboxAt(deps: SandboxDeps, id: string, url: string, kind: SandboxKind): Sandbox {
+function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind): Sandbox {
   const fetcher = deps.fetch ?? globalThis.fetch;
-  const base = url.replace(/\/+$/, '');
-  const prefix = new URL(base).pathname;
   const slackMs = deps.slackMs ?? 15_000;
+  let known: Where | null = null;
+  const where = opening.then((at) => { known = at; return at; });
+  where.catch(() => undefined);
 
   /** One signed request to the sandbox: the whole path is signed, its id in it, so it opens this sandbox and no other. */
   async function ask(method: 'GET' | 'POST' | 'PUT', rest: string, body: string | Uint8Array, timeoutMs: number): Promise<Response> {
-    const path = `${prefix}${rest}`;
+    const { id, url } = await where;
+    const base = url.replace(/\/+$/, '');
+    const path = `${new URL(base).pathname}${rest}`;
     const headers = { ...signedHeaders(deps.signer.from, deps.signer.key, method, path, body), 'x-spredr-attempt': String(deps.attempt), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) };
     let response: Response;
     try {
@@ -190,6 +220,8 @@ function sandboxAt(deps: SandboxDeps, id: string, url: string, kind: SandboxKind
 
   /** Runs one call and says it as a step: what it did there, and how it went. */
   async function stepped<T>(action: string, name: string, work: () => Promise<T>, ok: (value: T) => boolean = () => true, detail: (value: T) => string = () => ''): Promise<T> {
+    // an open that failed is said by its own step: the call only throws it
+    const { id } = await where;
     const started = Date.now();
     try {
       const value = await work();
@@ -202,8 +234,9 @@ function sandboxAt(deps: SandboxDeps, id: string, url: string, kind: SandboxKind
   }
 
   return {
-    id,
+    get id() { return known?.id ?? ''; },
     kind,
+    async ready() { await where; },
     exec(command, options = {}) {
       const seconds = Math.min(600, Math.max(1, options.timeoutSeconds ?? DEFAULT_EXEC_S));
       return stepped('exec', options.title ?? command, async () => {
@@ -224,7 +257,7 @@ function sandboxAt(deps: SandboxDeps, id: string, url: string, kind: SandboxKind
       return new TextDecoder().decode(await this.read(path, options));
     },
     browser() {
-      if (kind !== 'browser') throw new SpredrError(400, `The sandbox ${id} is a ${kind} sandbox: open one with kind 'browser' to have a browser.`);
+      if (kind !== 'browser') throw new SpredrError(400, `The sandbox ${known?.id ?? ''} is a ${kind} sandbox: open one with kind 'browser' to have a browser.`);
       return browserOf((name, asked) => stepped('browser', name, async () => {
         const answer: unknown = await (await ask('POST', '/browser', JSON.stringify({ ...asked, title: name }), BROWSER_MS + slackMs)).json();
         const field = (key: string): unknown => (typeof answer === 'object' && answer !== null ? Object.entries(answer).find(([one]) => one === key)?.[1] : undefined);
@@ -233,6 +266,8 @@ function sandboxAt(deps: SandboxDeps, id: string, url: string, kind: SandboxKind
       }));
     },
     async close() {
+      const { id } = await where.catch(() => ({ id: '' }));
+      if (!id) return;
       await deps.client.call('DELETE', `${deps.taskPath}/sandboxes/${encodeURIComponent(id)}`).catch((error: unknown) => {
         if (!(error instanceof SpredrError && error.status === 404)) throw error;
       });

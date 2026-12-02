@@ -70,22 +70,45 @@ test('every call is a step of the task: what it did there, and whether it went w
   await box.exec('npm test', { title: 'Corre las pruebas' });
   await box.readText('out/report.md');
   assert.deepEqual(steps.map((step) => [step.name, step.ok, step.sandbox]), [
+    ['Opens a computer', true, { id: ID, action: 'open' }],
     ['Corre las pruebas', false, { id: ID, action: 'exec' }],
     ['out/report.md', true, { id: ID, action: 'read' }],
   ]);
-  assert.match(steps[0]?.detail ?? '', /exit 1: FAIL/);
+  assert.match(steps[1]?.detail ?? '', /exit 1: FAIL/);
 });
 
-test('a refusal comes as SandboxUnavailable with its code', async () => {
-  const { deps } = world({ refuse: new SpredrError(402, 'Today\'s sandbox time is spent', 'trc_1', 'X05') });
-  await assert.rejects(openSandbox(deps, { kind: 'data' }, '1'), (error: unknown) => error instanceof SandboxUnavailable && error.code === 'X05' && error.status === 402);
+test('a refusal comes as SandboxUnavailable with its code: from ready() and from the first call, said once as a failed step', async () => {
+  const { deps, steps, requests } = world({ refuse: new SpredrError(402, 'Today\'s sandbox time is spent', 'trc_1', 'X05') });
+  const box = openSandbox(deps, { kind: 'data' }, '1');
+  const refused = (error: unknown) => error instanceof SandboxUnavailable && error.code === 'X05' && error.status === 402;
+  await assert.rejects(box.ready(), refused);
+  await assert.rejects(box.exec('ls'), refused);
+  assert.equal(requests.length, 0, 'nothing reached a machine');
+  assert.deepEqual(steps.map((step) => [step.name, step.ok]), [['Opens a computer', false]]);
+  await box.close();
+});
+
+test('it comes back at once: the open goes on while the agent does, and the first call waits for it', async () => {
+  const { deps, requests } = world();
+  let answer: () => void = () => undefined;
+  const held = new Promise<void>((done) => { answer = done; });
+  const call = deps.client.call.bind(deps.client);
+  deps.client = { async call<T>(...args: Parameters<typeof call>): Promise<T> { await held; return call<T>(...args); } };
+  const box = openSandbox(deps, { kind: 'code' }, '1');
+  assert.equal(box.id, '', 'no id before spredr answered');
+  const run = box.exec('echo ok');
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(requests.length, 0, 'the call waits for its sandbox');
+  answer();
+  assert.equal((await run).exitCode, 0);
+  assert.equal(box.id, ID);
 });
 
 test('a sandbox gone (its time ran out, stopped) comes as SandboxStopped, and is a failed step', async () => {
   const { deps, steps } = world({ boxAnswers: () => new Response('No service answers on this address.\n', { status: 404 }) });
   const box = await openSandbox(deps, { kind: 'code' }, '1');
   await assert.rejects(box.exec('ls'), SandboxStopped);
-  assert.equal(steps[0]?.ok, false);
+  assert.equal(steps.at(-1)?.ok, false);
 });
 
 test('closing it goes through ai; one already gone closes quietly', async () => {
@@ -117,7 +140,7 @@ test('a Browser sandbox\'s Chrome: each action a signed step named by what it di
     { action: 'click', label: 'Salir', title: 'Clicks «Salir»' },
   ]);
   assert.deepEqual(steps.map((step) => [step.name, step.ok, step.sandbox?.action]), [
-    ['Opens file:///work/portal.html', true, 'browser'], ['Escribe el correo', true, 'browser'], ['Clicks «Entrar»', true, 'browser'], ['Clicks «Salir»', false, 'browser'],
+    ['Opens a computer', true, 'open'], ['Opens file:///work/portal.html', true, 'browser'], ['Escribe el correo', true, 'browser'], ['Clicks «Entrar»', true, 'browser'], ['Clicks «Salir»', false, 'browser'],
   ]);
   const code = await openSandbox(deps, { kind: 'code' }, '2');
   assert.throws(() => code.browser(), /open one with kind 'browser'/);

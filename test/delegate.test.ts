@@ -213,7 +213,7 @@ test('peers: the agents it may ask, read once per run; an ai from before peers h
       return 'ok';
     },
   }, (request) => {
-    if (request.path === '/agent/peers') {
+    if (request.path.startsWith('/agent/peers?task=')) {
       reads += 1;
       return { body: { peers: [{ name: 'cobra', description: 'Cobra con Stripe.', tasks: [{ kind: 'link', description: 'Crea un link de pago' }], when: 'cuando necesite cobrar', asks: false, shadow: false }] } };
     }
@@ -224,7 +224,7 @@ test('peers: the agents it may ask, read once per run; an ai from before peers h
   assert.equal(reads, 1);
   assert.deepEqual(seen[0], [{ name: 'cobra', description: 'Cobra con Stripe.', tasks: [{ kind: 'link', description: 'Crea un link de pago' }], when: 'cuando necesite cobrar', asks: false, shadow: false }]);
 
-  const old = await running(t, { ticket: async (_, ctx) => ctx.peers() }, (request) => (request.path === '/agent/peers' ? { status: 404, body: { error: 'Not found' } } : undefined));
+  const old = await running(t, { ticket: async (_, ctx) => ctx.peers() }, (request) => (request.path.startsWith('/agent/peers') ? { status: 404, body: { error: 'Not found' } } : undefined));
   await old.give(delivery('ticket', {}));
   assert.deepEqual(await until(() => old.ai.last('/agent/tasks/tsk_1/result')?.json as { result?: unknown } | undefined), { attempt: 1, result: [] });
 });

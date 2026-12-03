@@ -360,7 +360,8 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
       throw new PartError(part.agent || agent, part.id, part.status, part.error);
     },
     async peers() {
-      peersRead ??= call<{ peers?: Peer[] }>('GET', '/agent/peers').then((answer) => answer.peers ?? []).catch((error: unknown) => {
+      // asked from this task: in a rehearsal, ai also shows the connections its owner paused (nothing real happens there)
+      peersRead ??= call<{ peers?: Peer[] }>('GET', `/agent/peers${query({ task: task.id })}`).then((answer) => answer.peers ?? []).catch((error: unknown) => {
         // an ai from before peers: nobody to ask that this agent can read about
         if (error instanceof NotFoundError) return [];
         peersRead = null;

@@ -114,3 +114,16 @@ test('attack: an id never leaves its own path segment: «../x?» reaches the met
     `/pauses/${segment}/answer`, `/agents/shop/lessons/${segment}`,
   ]);
 });
+
+test('run waits through waiting: a task waiting on another agent\'s part is still on its way', async () => {
+  let asked = 0;
+  const { shop } = caller((request) => {
+    if (request.method === 'POST') return { body: { task: { id: 'tsk_w', status: 'running' } } };
+    asked += 1;
+    return { body: { task: { id: 'tsk_w', status: asked < 3 ? 'waiting' : 'done', result: asked < 3 ? null : 'listo' } } };
+  });
+  const task = await shop.run('reply', 'hola');
+  assert.equal(task.status, 'done');
+  assert.equal(task.result, 'listo');
+  assert.equal(asked, 3, 'asked again while it waited');
+});

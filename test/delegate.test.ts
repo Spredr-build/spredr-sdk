@@ -228,3 +228,15 @@ test('peers: the agents it may ask, read once per run; an ai from before peers h
   await old.give(delivery('ticket', {}));
   assert.deepEqual(await until(() => old.ai.last('/agent/tasks/tsk_1/result')?.json as { result?: unknown } | undefined), { attempt: 1, result: [] });
 });
+
+test('a part that waits on a part of its own is still going: the task steps aside for it, never takes it as ended', async (t) => {
+  const { ai, give } = await running(t, { ticket: async (_, ctx) => ctx.delegate('cobra', 'link') }, (request) => {
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts') return { status: 201, body: { part: partOf('waiting') } };
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts/tsk_p/wait') return { body: { part: partOf('waiting'), waiting: true } };
+    return undefined;
+  });
+  await give(delivery('ticket', {}));
+  await until(() => ai.seen.find((one) => one.path === '/agent/tasks/tsk_1/parts/tsk_p/wait'));
+  await new Promise((done) => setTimeout(done, 200));
+  assert.equal(ai.last('/agent/tasks/tsk_1/result'), undefined, 'no result, and no PartError: it waits');
+});

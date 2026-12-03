@@ -338,9 +338,10 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
       // person, the task steps aside and this run ends. An ai that cannot do that is asked as before: held asks, and a
       // part waiting for a person asked less often
       let held = 0;
-      while (part.status === 'queued' || part.status === 'running' || part.status === 'paused') {
+      // a part waiting on a part of its own (waiting) is still going, like one waiting for a person
+      while (part.status === 'queued' || part.status === 'running' || part.status === 'paused' || part.status === 'waiting') {
         if (steppedAside) throw PAUSED;
-        if (mayStepAside && (part.status === 'paused' || held >= PART_HELD_ASKS)) {
+        if (mayStepAside && (part.status === 'paused' || part.status === 'waiting' || held >= PART_HELD_ASKS)) {
           const ended = await stepAside(part);
           if (ended) { part = ended; continue; }
           mayStepAside = false;

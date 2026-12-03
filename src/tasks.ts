@@ -56,11 +56,12 @@ export class Tasks<K extends Kinds = AnyKinds> {
     return (await this.#client.call<{ task: Task<Result> }>('GET', `/tasks/${encodeURIComponent(id)}${query({ wait: wait || undefined })}`)).task;
   }
 
-  /** Waits for a task to leave the line: done, failed, canceled or paused. */
+  /** Waits for a task to leave the line: done, failed, canceled or paused. A task waiting on another agent's part
+   *  (waiting) is still on its way. */
   async settle<Result = Json>(id: string, timeoutMs = 10 * 60_000): Promise<Task<Result>> {
     const until = Date.now() + timeoutMs;
     let task = await this.get<Result>(id);
-    while ((task.status === 'queued' || task.status === 'running') && Date.now() < until) task = await this.get<Result>(id, MAX_WAIT_S);
+    while ((task.status === 'queued' || task.status === 'running' || task.status === 'waiting') && Date.now() < until) task = await this.get<Result>(id, MAX_WAIT_S);
     return task;
   }
 

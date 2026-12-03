@@ -242,6 +242,8 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
   // an ai from before stepping aside answers 404 (or nothing it can read): this run waits on its parts as before
   let mayStepAside = true;
   let peersRead: Promise<Peer[]> | null = null;
+  // the blocks this run showed so far (ctx.show): each one's place is its key
+  let shown = 0;
   /** Steps the task aside until the part ends: the part when it already ended, PAUSED once the task is waiting, null
    *  when ai cannot step tasks aside. */
   async function stepAside(part: Part): Promise<Part | null> {
@@ -293,7 +295,11 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
     },
     // a block rides on progress: ai keeps it as one of the task's events, and the panel draws what carries «show»
     async show(block) {
-      const data: Json = Object.fromEntries(Object.entries(block).filter((entry): entry is [string, Json] => entry[1] !== undefined));
+      // its place in this run is its key (unless it names one): a run that comes back after a question or a part shows
+      // the same block again, and the panel keeps the last of each key, never two of the same
+      shown += 1;
+      const keyed: Block = { key: `show.${shown}`, ...block };
+      const data: Json = Object.fromEntries(Object.entries(keyed).filter((entry): entry is [string, Json] => entry[1] !== undefined));
       await call('POST', `${path}/progress`, { attempt: task.attempt, data: { show: data } });
     },
     async step(step) {

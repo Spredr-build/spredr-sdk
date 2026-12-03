@@ -157,8 +157,8 @@ test('memory, progress, steps and later tasks go to ai, signed by the agent', as
   const calls = ai.seen.filter((one) => one.path !== '/agent/hello' && !one.path.endsWith('/result') && !one.path.endsWith('/steps')).map((one) => [one.method, one.path, one.json]);
   assert.deepEqual(calls, [
     ['POST', '/agent/tasks/tsk_1/progress', { attempt: 1, data: { step: 'looking' } }],
-    // a block rides on progress, under «show»: the panel draws it in the task's page
-    ['POST', '/agent/tasks/tsk_1/progress', { attempt: 1, data: { show: { type: 'record', title: 'Pedido 1042', record: { order: 1042, paid: true } } } }],
+    // a block rides on progress, under «show»: the panel draws it in the task's page; its place in the run is its key
+    ['POST', '/agent/tasks/tsk_1/progress', { attempt: 1, data: { show: { key: 'show.1', type: 'record', title: 'Pedido 1042', record: { order: 1042, paid: true } } } }],
     // every memory call names its task: ai takes the tenant from it
     ['PUT', '/agent/memory', { task: 'tsk_1', scope: 'customer:ana', text: 'Asked about Sunday', key: 'last' }],
     ['GET', '/agent/memory?scope=customer%3Aana&q=sunday&task=tsk_1', undefined],

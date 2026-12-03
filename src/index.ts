@@ -6,6 +6,7 @@
 //   Agent   the agent itself: take tasks, ask before acting, remember, learn
 
 export { Agent, type AgentAnswer, type AgentOptions, type Context, type Delivery, type Handler, type KindsOf, type Manifest } from './agent.ts';
+export type { Peer } from './context.ts';
 export { Caller, type Callback, type CallerOptions } from './caller.ts';
 export {
   AuthenticationError, BadRequestError, ConflictError, ConnectionError, InternalServerError, NotFoundError, PermissionDeniedError, RateLimitError,

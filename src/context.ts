@@ -81,6 +81,10 @@ export interface Context {
    *  again, the same call gives back the same part (its key is the agent, the kind and how many such parts came
    *  before; pass `key` to name it yourself). Several at once: `await Promise.all([ctx.delegate(…), ctx.delegate(…)])`. */
   delegate<T = Json>(agent: string, kind: string, input?: Json, options?: { title?: string; key?: string }): Promise<T>;
+  /** The agents this one may ask, as its owner connected them: what each does, the tasks it may be asked for, and
+   *  its owner's words for when (what a model reads to decide). `shadow`: a rehearsal its owner watches, never an answer
+   *  for this task; `asks`: its owner says yes to each part. Read once per run. */
+  peers(): Promise<Peer[]>;
   /** Its session's files (the thread's, for its tenant): whatever its caller left for it to read, without their bytes. */
   files: SessionFile[];
   /** One of them, by id or by name, as its bytes and type: read inside this task, the way its code wants. */
@@ -132,6 +136,8 @@ const PART_KEY_MAX = 64;
 const partKey = (text: string): string => text.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, PART_KEY_MAX);
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 interface Part { id: string; agent: string; kind: string; status: string; result: Json; error: string }
+/** Another agent this one may ask (ctx.peers). */
+export interface Peer { name: string; description: string; tasks: { kind: string; description: string }[]; when: string; asks: boolean; shadow: boolean }
 
 /** How long live text gathers before it is sent, and how much makes it go at once. */
 const STREAM_FLUSH_MS = 150;
@@ -235,6 +241,7 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
   let steppedAside = false;
   // an ai from before stepping aside answers 404 (or nothing it can read): this run waits on its parts as before
   let mayStepAside = true;
+  let peersRead: Promise<Peer[]> | null = null;
   /** Steps the task aside until the part ends: the part when it already ended, PAUSED once the task is waiting, null
    *  when ai cannot step tasks aside. */
   async function stepAside(part: Part): Promise<Part | null> {
@@ -303,7 +310,7 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
       await call('POST', '/agent/tasks', { kind, input, at: new Date(at).toISOString(), ...(key ? { key } : {}), ...(tenant ? { tenant } : {}), ...(thread ? { thread } : {}) }, { idempotent: Boolean(key) });
     }, () => ({})),
     async delegate<T>(agent: string, kind: string, input: Json = null, options: { title?: string; key?: string } = {}): Promise<T> {
-      if (task.trial) throw new Error('A trial does nothing real: it cannot hand parts to other agents.');
+      // a trial may ask too: ai makes its parts trials, so nothing real happens in them either
       const seen = partsSeen.get(`${agent}\u0000${kind}`) ?? 0;
       partsSeen.set(`${agent}\u0000${kind}`, seen + 1);
       const key = partKey(options.key ?? `${agent}.${kind}.${seen + 1}`);
@@ -311,7 +318,16 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
       let part: Part;
       for (;;) {
         try {
-          part = (await call<{ part: Part }>('POST', `${path}/parts`, { attempt: task.attempt, agent, kind, input, key, ...(options.title ? { title: options.title } : {}) }, { idempotent: true })).part;
+          const asked = await call<{ part?: Part; pause?: { id: string } }>('POST', `${path}/parts`, { attempt: task.attempt, agent, kind, input, key, ...(options.title ? { title: options.title } : {}) }, { idempotent: true });
+          // the owner says yes to each part on this connection: ai paused the task with that question; once answered,
+          // the same ask (same key) makes the part, or says the owner's no
+          if (!asked.part && asked.pause) {
+            steppedAside = true;
+            await sendSteps();
+            throw PAUSED;
+          }
+          if (!asked.part) throw new Error(`ai answered the ask for a part of ${agent} with nothing to go on.`);
+          part = asked.part;
           break;
         } catch (error) {
           if (!(error instanceof RateLimitError)) throw error;
@@ -335,6 +351,15 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
       }
       if (part.status === 'done') return part.result as T;
       throw new PartError(part.agent || agent, part.id, part.status, part.error);
+    },
+    async peers() {
+      peersRead ??= call<{ peers?: Peer[] }>('GET', '/agent/peers').then((answer) => answer.peers ?? []).catch((error: unknown) => {
+        // an ai from before peers: nobody to ask that this agent can read about
+        if (error instanceof NotFoundError) return [];
+        peersRead = null;
+        throw error;
+      });
+      return peersRead;
     },
     files: delivery.files ?? [],
     async file(idOrName) {

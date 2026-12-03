@@ -57,7 +57,7 @@ test('two parts at once: each asked with its own key, the second waits its turn,
   assert.ok(waits.every((one) => one.path.includes('attempt=1') && one.path.includes('wait=25')), 'each wait names the attempt (it keeps the task\'s place) and holds on ai');
 });
 
-test('a part that failed is a PartError the handler can catch; a trial asks nobody', async (t) => {
+test('a part that failed is a PartError the handler can catch; a trial asks too', async (t) => {
   let caught: unknown;
   const { ai, give } = await running(t, {
     article: async (_, ctx) => {
@@ -75,11 +75,13 @@ test('a part that failed is a PartError the handler can catch; a trial asks nobo
   assert.equal(caught.status, 'failed');
   assert.match(caught.message, /revisa could not do its part: the model said no/);
 
-  const trial = await running(t, { article: async (_, ctx) => ctx.delegate('revisa', 'review') });
+  // a trial asks too: ai makes its parts trials
+  const trial = await running(t, { article: async (_, ctx) => ctx.delegate('revisa', 'review') }, (request) => {
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts') return { status: 201, body: { part: { id: 'tsk_t', agent: 'revisa', kind: 'review', status: 'done', result: 'ensayo', error: '' } } };
+    return undefined;
+  });
   await trial.give(delivery('article', {}, { trial: true }));
-  const outcome = await until(() => trial.ai.last('/agent/tasks/tsk_1/result')?.json as { error?: string } | undefined);
-  assert.match(outcome.error ?? '', /A trial does nothing real/);
-  assert.equal(trial.ai.seen.filter((one) => one.path.includes('/parts')).length, 0);
+  assert.deepEqual(await until(() => trial.ai.last('/agent/tasks/tsk_1/result')?.json as { result?: unknown } | undefined), { attempt: 1, result: 'ensayo' });
 });
 
 test('a part waiting for a person is asked less often and still comes back; your own key is the key; a refusal is thrown as it is', async (t) => {
@@ -188,4 +190,41 @@ test('two parts at once: when one steps the task aside, the other stops asking t
   await new Promise((done) => setTimeout(done, 300));
   assert.equal(ai.last('/agent/tasks/tsk_1/result'), undefined);
   assert.equal(ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/parts/tsk_busca/wait').length, 0, 'the other part never steps aside on its own: the task already did');
+});
+
+test('a connection where the owner says yes to each part: ai pauses the task with the question, and this run ends', async (t) => {
+  const { ai, give } = await running(t, { ticket: async (_, ctx) => ctx.delegate('cobra', 'link', { amount: 24 }, { title: 'Un link de $24 para Camilo' }) }, (request) => {
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts') return { status: 202, body: { pause: { id: 'pse_1', action: 'agent.cobra', question: 'Un link de $24 para Camilo', status: 'open' } } };
+    return undefined;
+  });
+  await give(delivery('ticket', {}));
+  await until(() => ai.seen.find((one) => one.path === '/agent/tasks/tsk_1/parts'));
+  await new Promise((done) => setTimeout(done, 200));
+  assert.equal(ai.last('/agent/tasks/tsk_1/result'), undefined, 'no result: the task waits for its owner');
+  assert.equal(ai.seen.filter((one) => one.path.includes('/parts/')).length, 0, 'nothing is waited on: there is no part yet');
+});
+
+test('peers: the agents it may ask, read once per run; an ai from before peers has none', async (t) => {
+  let reads = 0;
+  const seen: unknown[] = [];
+  const { ai, give } = await running(t, {
+    ticket: async (_, ctx) => {
+      seen.push(await ctx.peers(), await ctx.peers());
+      return 'ok';
+    },
+  }, (request) => {
+    if (request.path === '/agent/peers') {
+      reads += 1;
+      return { body: { peers: [{ name: 'cobra', description: 'Cobra con Stripe.', tasks: [{ kind: 'link', description: 'Crea un link de pago' }], when: 'cuando necesite cobrar', asks: false, shadow: false }] } };
+    }
+    return undefined;
+  });
+  await give(delivery('ticket', {}));
+  await resultOf(ai);
+  assert.equal(reads, 1);
+  assert.deepEqual(seen[0], [{ name: 'cobra', description: 'Cobra con Stripe.', tasks: [{ kind: 'link', description: 'Crea un link de pago' }], when: 'cuando necesite cobrar', asks: false, shadow: false }]);
+
+  const old = await running(t, { ticket: async (_, ctx) => ctx.peers() }, (request) => (request.path === '/agent/peers' ? { status: 404, body: { error: 'Not found' } } : undefined));
+  await old.give(delivery('ticket', {}));
+  assert.deepEqual(await until(() => old.ai.last('/agent/tasks/tsk_1/result')?.json as { result?: unknown } | undefined), { attempt: 1, result: [] });
 });

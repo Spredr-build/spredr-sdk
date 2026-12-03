@@ -2,7 +2,8 @@
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-export type TaskStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'canceled';
+/** waiting: it handed a part to another agent and stepped aside until the part ends (it holds no place meanwhile). */
+export type TaskStatus = 'queued' | 'running' | 'paused' | 'waiting' | 'done' | 'failed' | 'canceled';
 
 /** One kind of task: what goes in, what comes out. */
 export interface Kind {

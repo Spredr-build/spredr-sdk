@@ -235,7 +235,7 @@ export class Agent<K extends Kinds = {}> {
       }
     } catch (error) {
       if (error === PAUSED) {
-        this.#log(`${task.id} ${task.kind} waits for an answer`);
+        this.#log(`${task.id} ${task.kind} steps aside: it waits for an answer or for a part, and comes back when there is one`);
         return;
       }
       const message = error instanceof Error ? error.message : String(error);

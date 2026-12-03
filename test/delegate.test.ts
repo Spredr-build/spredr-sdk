@@ -52,7 +52,8 @@ test('two parts at once: each asked with its own key, the second waits its turn,
   assert.deepEqual(asks.map((one) => one.key), ['investiga.sources.1', 'investiga.sources.2', 'investiga.sources.2'], 'the same key each try, a key per part');
   assert.equal(asks[0]?.title, 'Fuentes');
   assert.ok(asks.every((one) => one.attempt === 1 && one.agent === 'investiga'));
-  const waits = ai.seen.filter((one) => one.path.startsWith('/agent/tasks/tsk_1/parts/'));
+  // an ai that cannot step tasks aside (it answers nothing readable to /wait): the parts are waited on as before
+  const waits = ai.seen.filter((one) => one.method === 'GET' && one.path.startsWith('/agent/tasks/tsk_1/parts/'));
   assert.ok(waits.every((one) => one.path.includes('attempt=1') && one.path.includes('wait=25')), 'each wait names the attempt (it keeps the task\'s place) and holds on ai');
 });
 
@@ -107,8 +108,84 @@ test('a part waiting for a person is asked less often and still comes back; your
   assert.deepEqual(await until(() => ai.last('/agent/tasks/tsk_1/result')?.json as { attempt: number; result?: unknown } | undefined, 15_000), { attempt: 1, result: 'aprobado' });
   const asks = ai.seen.filter((one) => one.method === 'POST' && one.path === '/agent/tasks/tsk_1/parts').map((one) => (one.json as { key: string }).key);
   assert.equal(asks[0], 'la-revisi-n-del-texto', 'your key, only with what a key may hold');
-  const waits = ai.seen.filter((one) => one.path.startsWith('/agent/tasks/tsk_1/parts/tsk_r'));
+  const waits = ai.seen.filter((one) => one.method === 'GET' && one.path.startsWith('/agent/tasks/tsk_1/parts/tsk_r'));
   assert.ok(waits.every((one) => one.path.includes('wait=0')), 'a paused part is not held on ai: it waits between asks');
   assert.ok(refused instanceof PermissionDeniedError, 'a 403 is the handler\'s to catch, never retried');
   assert.equal(asks.filter((key) => key.startsWith('nadie')).length, 1);
+});
+
+// ai that steps tasks aside (0.5): the asking task does not keep running while its part works
+
+const partOf = (status: string, result: unknown = null) => ({ id: 'tsk_p', agent: 'cobra', kind: 'link', status, result, error: '' });
+
+test('a part still going after one held ask steps the task aside: this run ends with no result, and the next one gets the part', async (t) => {
+  let attempt = 1;
+  const { ai, give } = await running(t, {
+    ticket: async (_, ctx) => {
+      const link = await ctx.delegate<{ url: string }>('cobra', 'link', { amount: 24 }, { title: 'Link de pago para Camilo' });
+      return { answer: link.url };
+    },
+  }, (request) => {
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts') return { status: attempt === 1 ? 201 : 200, body: { part: attempt === 1 ? partOf('queued') : partOf('done', { url: 'https://pay.example/24' }) } };
+    if (request.method === 'GET' && request.path.startsWith('/agent/tasks/tsk_1/parts/tsk_p?')) return { body: { part: partOf('running') } };
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts/tsk_p/wait') return { body: { part: partOf('running'), waiting: true } };
+    return undefined;
+  });
+  await give(delivery('ticket', {}));
+  await until(() => ai.seen.find((one) => one.path === '/agent/tasks/tsk_1/parts/tsk_p/wait'));
+  await new Promise((done) => setTimeout(done, 200));
+  assert.equal(ai.last('/agent/tasks/tsk_1/result'), undefined, 'a task that stepped aside sends no result: ai gives it again');
+  const held = ai.seen.filter((one) => one.method === 'GET' && one.path.startsWith('/agent/tasks/tsk_1/parts/tsk_p?'));
+  assert.equal(held.length, 1, 'one held ask, then it steps aside');
+  assert.deepEqual(ai.last('/agent/tasks/tsk_1/parts/tsk_p/wait')?.json, { attempt: 1 });
+
+  // ai gives the task again once the part is done: the same ask (same key) brings the part back, and it goes on
+  attempt = 2;
+  await give(delivery('ticket', {}, { attempt: 2 }));
+  assert.deepEqual(await resultOf(ai), { attempt: 2, result: { answer: 'https://pay.example/24' } });
+  const keys = ai.seen.filter((one) => one.method === 'POST' && one.path === '/agent/tasks/tsk_1/parts').map((one) => (one.json as { key: string }).key);
+  assert.deepEqual(keys, ['cobra.link.1', 'cobra.link.1'], 'the same key in both runs');
+});
+
+test('a part waiting for a person steps the task aside at once, with no held ask', async (t) => {
+  const { ai, give } = await running(t, { ticket: async (_, ctx) => ctx.delegate('cobra', 'link') }, (request) => {
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts') return { status: 201, body: { part: partOf('paused') } };
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts/tsk_p/wait') return { body: { part: partOf('paused'), waiting: true } };
+    return undefined;
+  });
+  await give(delivery('ticket', {}));
+  await until(() => ai.seen.find((one) => one.path === '/agent/tasks/tsk_1/parts/tsk_p/wait'));
+  await new Promise((done) => setTimeout(done, 200));
+  assert.equal(ai.seen.filter((one) => one.method === 'GET' && one.path.includes('/parts/tsk_p')).length, 0);
+  assert.equal(ai.last('/agent/tasks/tsk_1/result'), undefined);
+});
+
+test('a part that ended while the task was stepping aside comes back in the same run', async (t) => {
+  const { ai, give } = await running(t, { ticket: async (_, ctx) => ctx.delegate<string>('cobra', 'link') }, (request) => {
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts') return { status: 201, body: { part: partOf('running') } };
+    if (request.method === 'GET' && request.path.startsWith('/agent/tasks/tsk_1/parts/tsk_p?')) return { body: { part: partOf('running') } };
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts/tsk_p/wait') return { body: { part: partOf('done', 'listo'), waiting: false } };
+    return undefined;
+  });
+  await give(delivery('ticket', {}));
+  assert.deepEqual(await resultOf(ai), { attempt: 1, result: 'listo' });
+});
+
+test('two parts at once: when one steps the task aside, the other stops asking too, and the run sends nothing', async (t) => {
+  const { ai, give } = await running(t, {
+    ticket: async (_, ctx) => Promise.all([ctx.delegate('cobra', 'link'), ctx.delegate('busca', 'receipt')]),
+  }, (request) => {
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts') {
+      const agent = (request.json as { agent: string }).agent;
+      return { status: 201, body: { part: { ...partOf(agent === 'cobra' ? 'paused' : 'running'), id: `tsk_${agent}`, agent } } };
+    }
+    if (request.method === 'POST' && request.path === '/agent/tasks/tsk_1/parts/tsk_cobra/wait') return { body: { part: { ...partOf('paused'), id: 'tsk_cobra' }, waiting: true } };
+    if (request.method === 'GET' && request.path.startsWith('/agent/tasks/tsk_1/parts/tsk_busca?')) return { body: { part: { ...partOf('running'), id: 'tsk_busca', agent: 'busca' } } };
+    return undefined;
+  });
+  await give(delivery('ticket', {}));
+  await until(() => ai.seen.find((one) => one.path === '/agent/tasks/tsk_1/parts/tsk_cobra/wait'));
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(ai.last('/agent/tasks/tsk_1/result'), undefined);
+  assert.equal(ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/parts/tsk_busca/wait').length, 0, 'the other part never steps aside on its own: the task already did');
 });

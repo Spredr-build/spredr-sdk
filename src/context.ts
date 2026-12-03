@@ -8,7 +8,7 @@
 import type { KeyObject } from 'node:crypto';
 import { openSandbox, type Sandbox, type SandboxOptions } from './sandbox.ts';
 import type { Client } from './http.ts';
-import { PartError, RateLimitError } from './errors.ts';
+import { NotFoundError, PartError, RateLimitError } from './errors.ts';
 import { query } from './http.ts';
 import type { Answer, Block, Fact, Json, SessionFile, Step, Task } from './types.ts';
 import { usageOf } from './usage.ts';
@@ -120,8 +120,11 @@ function memoOf(value: unknown): { value?: Json } | undefined {
 }
 
 /** How long one ask for a part waits on ai (the agent's heartbeat keeps the task's place meanwhile), how long between
- *  asks while a part waits for a person's answer, and how long before asking again for a turn past the parallel cap. */
+ *  asks while a part waits for a person's answer (an ai that cannot step a task aside), and how long before asking
+ *  again for a turn past the parallel cap. A part still going after one such wait, or waiting for a person, makes the
+ *  task step aside: its run ends here and ai gives it again when the part ends (the memos replay the way here). */
 const PART_WAIT_SECONDS = 25;
+const PART_HELD_ASKS = 1;
 const PART_PAUSED_MS = 5_000;
 const PART_TURN_MS = 2_000;
 const PART_KEY_MAX = 64;
@@ -228,6 +231,27 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
   const thread = task.thread ?? null;
   // parts asked so far in this run, per agent and kind: the same call in the same place gets the same key every run
   const partsSeen = new Map<string, number>();
+  // once one part stepped the task aside, this run is over for every other part it waits on too (Promise.all)
+  let steppedAside = false;
+  // an ai from before stepping aside answers 404 (or nothing it can read): this run waits on its parts as before
+  let mayStepAside = true;
+  /** Steps the task aside until the part ends: the part when it already ended, PAUSED once the task is waiting, null
+   *  when ai cannot step tasks aside. */
+  async function stepAside(part: Part): Promise<Part | null> {
+    let answer: { part?: Part; waiting?: unknown };
+    try {
+      answer = await call<{ part?: Part; waiting?: unknown }>('POST', `${path}/parts/${encodeURIComponent(part.id)}/wait`, { attempt: task.attempt });
+    } catch (error) {
+      if (error instanceof NotFoundError) return null;
+      throw error;
+    }
+    if (typeof answer.waiting !== 'boolean' || !answer.part) return null;
+    if (!answer.waiting) return answer.part;
+    steppedAside = true;
+    // what led here is in the trace before the task steps aside, as before a question
+    await sendSteps();
+    throw PAUSED;
+  }
   return {
     task, tenant, thread, lessons: delivery.lessons.items, trial: task.trial,
     async ask(action, question, extra = {}) {
@@ -294,10 +318,20 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
           await pause(PART_TURN_MS);
         }
       }
-      // then it waits: each ask holds on ai for a while; a part waiting for a person's answer is asked less often
+      // then it waits: one ask held on ai for a while (most parts are quick); past it, or while the part waits for a
+      // person, the task steps aside and this run ends. An ai that cannot do that is asked as before: held asks, and a
+      // part waiting for a person asked less often
+      let held = 0;
       while (part.status === 'queued' || part.status === 'running' || part.status === 'paused') {
+        if (steppedAside) throw PAUSED;
+        if (mayStepAside && (part.status === 'paused' || held >= PART_HELD_ASKS)) {
+          const ended = await stepAside(part);
+          if (ended) { part = ended; continue; }
+          mayStepAside = false;
+        }
         if (part.status === 'paused') await pause(PART_PAUSED_MS);
         part = (await call<{ part: Part }>('GET', `${path}/parts/${encodeURIComponent(part.id)}${query({ attempt: task.attempt, wait: part.status === 'paused' ? 0 : PART_WAIT_SECONDS })}`)).part;
+        held += 1;
       }
       if (part.status === 'done') return part.result as T;
       throw new PartError(part.agent || agent, part.id, part.status, part.error);

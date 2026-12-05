@@ -76,6 +76,31 @@ test('ctx carries the task, its lessons and whether it is a trial', async (t) =>
   assert.deepEqual(seen, { id: 'tsk_1', lessons: ['Offer two times'], trial: true });
 });
 
+test('ctx.modelAccess gives each provider\'s SDK its base through spredr, named after the task, and the MCP key; null without them', async (t) => {
+  let seen: unknown;
+  const { ai, give } = await running(t, { reply: (_, ctx) => { seen = { anthropic: ctx.modelAccess('anthropic'), openai: ctx.modelAccess('openai'), xai: ctx.modelAccess('xai') }; return 'ok'; } }, undefined, { modelUrl: 'https://api.spredr.cloud/ai/model/', mcpKey: 'mcp_k' });
+  await give(delivery('reply', {}, { id: 'tsk_a/b' }));
+  await resultOf(ai, 'tsk_a%2Fb');
+  assert.deepEqual(seen, {
+    anthropic: { baseURL: 'https://api.spredr.cloud/ai/model/task/tsk_a%2Fb/anthropic', apiKey: 'mcp_k' },
+    openai: { baseURL: 'https://api.spredr.cloud/ai/model/task/tsk_a%2Fb/openai/v1', apiKey: 'mcp_k' },
+    xai: { baseURL: 'https://api.spredr.cloud/ai/model/task/tsk_a%2Fb/xai/v1', apiKey: 'mcp_k' },
+  }, 'one slash between the base and the task, the id encoded');
+
+  const saved = { url: process.env.SPREDR_MODEL_URL, key: process.env.SPREDR_MCP_KEY };
+  delete process.env.SPREDR_MODEL_URL;
+  process.env.SPREDR_MCP_KEY = 'mcp_only';
+  t.after(() => {
+    if (saved.url === undefined) delete process.env.SPREDR_MODEL_URL; else process.env.SPREDR_MODEL_URL = saved.url;
+    if (saved.key === undefined) delete process.env.SPREDR_MCP_KEY; else process.env.SPREDR_MCP_KEY = saved.key;
+  });
+  let without: unknown = 'not run';
+  const other = await running(t, { reply: (_, ctx) => { without = ctx.modelAccess('anthropic'); return 'ok'; } });
+  await other.give(delivery('reply', {}));
+  await resultOf(other.ai);
+  assert.equal(without, null, 'a key with nowhere to send it is no access');
+});
+
 test('ask stops the task while the question is open: no result is reported', async (t) => {
   let after = false;
   const { ai, give } = await running(t, {

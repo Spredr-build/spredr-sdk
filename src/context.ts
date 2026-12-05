@@ -6,11 +6,12 @@
 // no other's. A task it schedules (ctx.later) is for the same tenant and thread.
 
 import type { KeyObject } from 'node:crypto';
+import { captureReporter, stepKey, type CaptureTarget } from './capture.ts';
 import { openSandbox, type Sandbox, type SandboxOptions } from './sandbox.ts';
 import type { Client } from './http.ts';
 import { NotFoundError, PartError, RateLimitError } from './errors.ts';
 import { query } from './http.ts';
-import type { Answer, Block, Fact, Json, SessionFile, Step, Task } from './types.ts';
+import type { Answer, Block, Fact, Json, ModelAccess, ModelProvider, SessionFile, Step, Task } from './types.ts';
 import { usageOf } from './usage.ts';
 
 /** Two JSON values with the same content, whatever the order of their keys. */
@@ -36,6 +37,8 @@ export interface Delivery {
   lessons: { version: number; items: string[] };
   /** Its session's files, without their bytes: what an ai from before sessions' files does not send. */
   files?: SessionFile[];
+  /** Where it reports the steps spredr cannot see, when its owner keeps what it does (capture.ts); absent or null, none. */
+  capture?: CaptureTarget | null;
 }
 
 export interface Context {
@@ -69,6 +72,11 @@ export interface Context {
    *  `usage` reads them. Done once per task: when the task runs again (after a question, a retry) it gives back what
    *  `work` gave the first time, as JSON, without running it. Put side effects here so they never happen twice. */
   track<T>(kind: Step['kind'], name: string, work: () => Promise<T>, usage?: (value: T) => Pick<Step, 'model' | 'tokensIn' | 'tokensOut' | 'cacheReadTokens' | 'cacheWriteTokens' | 'costUsd' | 'detail'>): Promise<T>;
+  /** Where this task's calls to a model go, for the provider's own SDK: `new Anthropic(ctx.modelAccess('anthropic'))`,
+   *  `new OpenAI(ctx.modelAccess('openai'))`. Calls made there are this task's: spredr counts them and, when the owner
+   *  keeps what their agents do, keeps them for its tenant, encrypted. Null when this agent has no model through
+   *  spredr (SPREDR_MODEL_URL or SPREDR_MCP_KEY not set). */
+  modelAccess(provider: ModelProvider): ModelAccess | null;
   /** A model call, timed and reported with its model and tokens read from the answer (Claude, OpenAI, the AI SDK):
    *  `await ctx.model(() => claude.messages.create({ … }))`. `name` defaults to the model. Done once per task, as track. */
   model<T>(work: () => Promise<T>, name?: string): Promise<T>;
@@ -147,12 +155,24 @@ const STREAM_FLUSH_CHARS = 2_000;
 const STEPS_PER_REPORT = 50;
 const STEPS_FLUSH_MS = 250;
 
-export function contextFor(client: Client, delivery: Delivery, signer?: { from: string; key: KeyObject }): Context {
+/** Where each provider's SDK expects its base: Anthropic's adds /v1 itself, OpenAI's and xAI's take it in the base. */
+const MODEL_BASES: { [provider in ModelProvider]: string } = { anthropic: 'anthropic', openai: 'openai/v1', xai: 'xai/v1' };
+
+/** What a context reaches besides ai: where its calls to a model go (SPREDR_MODEL_URL), the key it sends there and to
+ *  the gateway (SPREDR_MCP_KEY), and the fetch it does it with. */
+export interface Reach {
+  modelUrl: string;
+  mcpKey: string;
+  fetch?: typeof fetch;
+}
+
+export function contextFor(client: Client, delivery: Delivery, signer?: { from: string; key: KeyObject }, reach?: Reach | null): Context {
   const { task } = delivery;
   let sandboxesAsked = 0;
   const call = client.call.bind(client);
   const began = Date.now();
   const path = `/agent/tasks/${encodeURIComponent(task.id)}`;
+  const captured = captureReporter(delivery.capture, { mcpKey: reach?.mcpKey ?? '', task: task.id, ...(reach?.fetch ? { fetch: reach.fetch } : {}) });
   // the live text: gathered, and sent one piece after another, so they arrive in the order written
   let pending = '';
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -217,17 +237,29 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
     return { hit: true, value: (entry.has ? entry.value : undefined) as T };
   };
 
-  async function once<T>(kind: Step['kind'], key: string, name: string | ((value: T) => string), work: () => Promise<T>, read: (value: T) => Partial<Step>): Promise<T> {
+  // each step's place in the run, counted whether it runs or is replayed: the same step has the same place every run
+  let places = 0;
+  /** Runs a step once per task and reports it to ai; `told`, also what it gave back to the gateway (only steps spredr
+   *  does not see: ctx.track). */
+  async function once<T>(kind: Step['kind'], key: string, name: string | ((value: T) => string), work: () => Promise<T>, read: (value: T) => Partial<Step>, told = false): Promise<T> {
+    places += 1;
+    const place = places;
     const memo = replayed<T>(`${kind}:${key}`);
     if (memo.hit) return memo.value;
     const started = Date.now();
     const at = started - began;
+    const tell = (named: string, ok: boolean, value: unknown): void => {
+      if (told) captured.report({ kind, name: named, key: stepKey(kind, place, `${kind}:${key}`), ms: Date.now() - started, ok, value });
+    };
     try {
       const value = await work();
       const kept = memoOf(value);
-      await report({ kind, name: typeof name === 'string' ? name : name(value), ms: Date.now() - started, at, ...read(value), ...(kept ? { memo: { key: `${kind}:${key}`, ...kept } } : {}) });
+      const named = typeof name === 'string' ? name : name(value);
+      tell(named, true, value);
+      await report({ kind, name: named, ms: Date.now() - started, at, ...read(value), ...(kept ? { memo: { key: `${kind}:${key}`, ...kept } } : {}) });
       return value;
     } catch (error) {
+      if (error !== PAUSED) tell(typeof name === 'string' ? name : kind, false, error);
       await report({ kind, name: typeof name === 'string' ? name : kind, ms: Date.now() - started, at, ...failedStep(error) });
       throw error;
     }
@@ -263,6 +295,11 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
   }
   return {
     task, tenant, thread, lessons: delivery.lessons.items, trial: task.trial,
+    modelAccess(provider) {
+      const base = MODEL_BASES[provider];
+      if (!reach?.modelUrl || !reach.mcpKey || !base) return null;
+      return { baseURL: `${reach.modelUrl.replace(/\/+$/, '')}/task/${encodeURIComponent(task.id)}/${base}`, apiKey: reach.mcpKey };
+    },
     async ask(action, question, extra = {}) {
       const answer = answers[nextAnswer];
       // an answer is this question's only when it was given to the same action, question and data: asked about other
@@ -289,7 +326,7 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
       if (pending.length >= STREAM_FLUSH_CHARS) void flushNow();
       else if (!flushTimer) flushTimer = setTimeout(() => void flushNow(), STREAM_FLUSH_MS);
     },
-    flush: async () => { await Promise.all([flushNow(), sendSteps()]); },
+    flush: async () => { await Promise.all([flushNow(), sendSteps(), captured.settled()]); },
     async progress(data) {
       await call('POST', `${path}/progress`, { attempt: task.attempt, data });
     },
@@ -310,7 +347,7 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
       sandboxesAsked += 1;
       return Promise.resolve(openSandbox({ client, taskPath: path, attempt: task.attempt, signer, report }, options, options.key ?? String(sandboxesAsked)));
     },
-    track: (kind, name, work, usage) => once(kind, name, name, work, (value) => (usage ? usage(value) : {})),
+    track: (kind, name, work, usage) => once(kind, name, name, work, (value) => (usage ? usage(value) : {}), true),
     model: (work, name) => once('model', name ?? '', (value) => name ?? usageOf(value).model ?? 'model', work, usageOf),
     later: (kind, input, at, key) => once('other', `later:${kind}`, `later ${kind}`, async () => {
       await call('POST', '/agent/tasks', { kind, input, at: new Date(at).toISOString(), ...(key ? { key } : {}), ...(tenant ? { tenant } : {}), ...(thread ? { thread } : {}) }, { idempotent: Boolean(key) });

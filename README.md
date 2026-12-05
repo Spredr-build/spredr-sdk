@@ -262,6 +262,7 @@ The options, besides the manifest (`description`, `tasks`, `actions`, `tools`, `
 | `log` | the console | where its lines go; `false` says nothing |
 | `tagLogs` | `true` | what a task prints with `console` starts with its id; `false` leaves console alone |
 | `id`, `key`, `ai`, `aiKey` | its variables | written by spredr when it registers the agent |
+| `modelUrl`, `mcpKey` | `SPREDR_MODEL_URL`, `SPREDR_MCP_KEY` | where `ctx.modelAccess()` sends its calls, when the agent has its owner's model through spredr |
 
 `ctx` gives the handler the rest:
 
@@ -273,7 +274,8 @@ The options, besides the manifest (`description`, `tasks`, `actions`, `tools`, `
 | `ctx.lessons` | The lessons you approved. Put them in your prompt. |
 | `ctx.trial` | `true` when an old task is replayed to test new lessons: **do nothing real**, just answer. |
 | `ctx.model(() => call)` | A model call, timed and reported with its model and tokens, read from the answer of Claude, OpenAI or the AI SDK. |
-| `ctx.track(kind, name, work, usage?)` | Times any other step (`tool`, `memory`, `other`) and reports it: a charge, an email, a call to your API. Steps are the task's trace, its cost and its timeline. |
+| `ctx.modelAccess(provider)` | Your owner's model through spredr instead of a key of your own: `new Anthropic(ctx.modelAccess('anthropic'))`, `new OpenAI(ctx.modelAccess('openai'))` (`'xai'` too). It gives `baseURL` and `apiKey`, named after this task: spredr adds the owner's provider key on the way, the agent never holds it, and the calls are counted as this task's. `null` when the agent has no model through spredr. |
+| `ctx.track(kind, name, work, usage?)` | Times any other step (`tool`, `memory`, `other`) and reports it: a charge, an email, a call to your API. Steps are the task's trace, its cost and its timeline. When the agent's owner keeps what it does, what the step gave back also goes to spredr, which encrypts it with that tenant's key (the agent never holds one); in the background, never in the task's way. |
 | `ctx.later(kind, input, at)` | A task for later: a reminder, a follow-up, for the same tenant and thread. |
 | `ctx.delegate(agent, kind, input?, { title?, key? })` | Hands a part of this task to another of your agents and waits for its result (a `PartError` when it failed or was canceled). Several at once with `Promise.all`. You allow it in that agent's settings (whom it may ask, how many at once, how long a chain may grow); the panel draws the chain. |
 | `ctx.tenant`, `ctx.thread` | Whom this task works for (a user, an account, a team, a business; `""` when no one in particular) and its conversation. |
@@ -572,6 +574,7 @@ spredr writes these into your services when you register an agent or link a back
 | `SPREDR_AGENT_ID`, `SPREDR_AGENT_KEY` | `Agent` | the agent's id and private key |
 | `SPREDR_CALLER_ID`, `SPREDR_CALLER_KEY`, `SPREDR_AGENT` | `new Caller()` | the backend's id, its private key, the agent it calls |
 | `SPREDR_AI_URL`, `SPREDR_AI_KEY` | `Agent`, `Caller` | where spredr's agents live, and its public key |
+| `SPREDR_MODEL_URL`, `SPREDR_MCP_KEY` | `ctx.modelAccess()` | where its owner's model is reached through spredr, and the agent's key there (only when the panel gives the agent one) |
 | `SPREDR_TOKEN` | `Spredr` | an API token of yours, made in the panel (Account › API tokens) |
 | `PORT` | `Agent.listen()` | the port it listens on, 8080 by default |
 

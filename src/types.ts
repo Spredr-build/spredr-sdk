@@ -341,3 +341,15 @@ export interface TenantInfo {
   facts: number;
   openQuestions: number;
 }
+
+/** The providers an agent reaches through spredr with its owner's key (Conexiones › Modelos). */
+export type ModelProvider = 'anthropic' | 'openai' | 'xai';
+
+/** Where a task's calls to a model go (ctx.modelAccess): the provider's own SDK takes both as they are. */
+export interface ModelAccess {
+  /** The provider's address through spredr, named after the task: what Anthropic's SDK, or OpenAI's and xAI's (their
+   *  /v1 included), take as baseURL. */
+  baseURL: string;
+  /** The agent's MCP key, never the provider's: spredr puts its owner's key on the call. */
+  apiKey: string;
+}

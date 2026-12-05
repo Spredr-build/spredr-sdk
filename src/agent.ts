@@ -9,7 +9,7 @@
 
 import type { KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { contextFor, PAUSED, type Context, type Delivery } from './context.ts';
+import { contextFor, PAUSED, type Context, type Delivery, type Reach } from './context.ts';
 import { ConflictError } from './errors.ts';
 import { client, query, type Client, type ClientOptions } from './http.ts';
 import { validated, type InferInput, type InferOutput, type StandardSchemaV1 } from './schema.ts';
@@ -47,6 +47,10 @@ export interface AgentOptions extends Manifest, ClientOptions {
   ai?: string;
   /** ai's public key, to check that a task comes from ai: SPREDR_AI_KEY. */
   aiKey?: string;
+  /** Where its calls to a model go, through spredr (ctx.modelAccess): SPREDR_MODEL_URL. */
+  modelUrl?: string;
+  /** The key it sends there: SPREDR_MCP_KEY. */
+  mcpKey?: string;
   /** Where its lines go; false says nothing. */
   log?: ((line: string) => void) | false;
   /** console's lines printed while a task works start with its id (`[tsk_…] …`), so its logs find them; true unless
@@ -106,9 +110,10 @@ export class Agent<K extends Kinds = {}> {
   #running = new Set<Promise<void>>();
   #server: Server | null = null;
   #closing = false;
+  #reach: Reach;
 
   constructor(options: AgentOptions = {}) {
-    const { id, key, ai, aiKey, fetch, timeoutMs, maxRetries, retryDelayMs, log, shutdownGraceMs, tagLogs, ...manifest } = options;
+    const { id, key, ai, aiKey, modelUrl, mcpKey, fetch, timeoutMs, maxRetries, retryDelayMs, log, shutdownGraceMs, tagLogs, ...manifest } = options;
     if (tagLogs !== false) tagConsole();
     this.#manifest = manifest;
     const clientOptions = { ...(fetch ? { fetch } : {}), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(maxRetries === undefined ? {} : { maxRetries }), ...(retryDelayMs === undefined ? {} : { retryDelayMs }) };
@@ -116,6 +121,10 @@ export class Agent<K extends Kinds = {}> {
     this.#signingKey = privateKeyOf(need(key, 'SPREDR_AGENT_KEY'));
     this.#client = client(need(ai, 'SPREDR_AI_URL'), { from: this.#id, key: this.#signingKey }, clientOptions);
     this.#verify = aiVerifier(need(aiKey, 'SPREDR_AI_KEY'));
+    // optional: an agent with no model through spredr still takes tasks
+    const url = modelUrl || process.env.SPREDR_MODEL_URL || '';
+    const mcp = mcpKey || process.env.SPREDR_MCP_KEY || '';
+    this.#reach = { modelUrl: url, mcpKey: mcp, ...(fetch ? { fetch } : {}) };
     this.#log = log === false ? () => undefined : log ?? ((line) => console.log(`spredr agent · ${line}`));
     this.#graceMs = shutdownGraceMs ?? SHUTDOWN_GRACE_MS;
   }
@@ -226,7 +235,7 @@ export class Agent<K extends Kinds = {}> {
     const started = Date.now();
     try {
       // everything the handler does, however deep, knows which task it is working on (tag.ts)
-      const ctx = contextFor(this.#client, delivery, { from: this.#id, key: this.#signingKey });
+      const ctx = contextFor(this.#client, delivery, { from: this.#id, key: this.#signingKey }, this.#reach);
       try {
         outcome = { result: (await asTask(task.id, () => handler(task.input, ctx))) ?? null };
       } finally {

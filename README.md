@@ -272,6 +272,7 @@ The options, besides the manifest (`description`, `tasks`, `actions`, `tools`, `
 | `ctx.files`, `ctx.file(name)` | The files its session holds (what the backend left with `attach`), and one of them as its bytes and type. spredr only delivers them: how your code reads a CSV, a JSON or a PDF is yours. |
 | `ctx.memory` | `remember(scope, text)`, `recall({ scope, q })`, `forget(id)`. A scope is whatever groups facts, such as `customer:ana`. `remember` gives back `null` when the fact was not kept (the agent's memory is full, or its tenant's share): the task goes on, and why is in its logs. |
 | `ctx.lessons` | The lessons you approved. Put them in your prompt. |
+| `ctx.precedents` | Tasks a person judged, as files (`{ path, text }`): what came in, what the agent did, what was right. Search them for the ones like this task (with Rein, say) rather than putting them all in the prompt: each holds for cases like it, not as a rule. |
 | `ctx.trial` | `true` when an old task is replayed to test new lessons: **do nothing real**, just answer. |
 | `ctx.model(() => call)` | A model call, timed and reported with its model and tokens, read from the answer of Claude, OpenAI or the AI SDK. |
 | `ctx.modelAccess(provider)` | Your owner's model through spredr instead of a key of your own: `new Anthropic(ctx.modelAccess('anthropic'))`, `new OpenAI(ctx.modelAccess('openai'))` (`'xai'` too). It gives `baseURL` and `apiKey`, named after this task: spredr adds the owner's provider key on the way, the agent never holds it, and the calls are counted as this task's. `null` when the agent has no model through spredr. |
@@ -302,8 +303,9 @@ await ctx.show({ type: 'x-heatmap', as: 'table', title: 'Visits by hour', column
 ```
 
 **Learning.** The agent reads the verdicts on its tasks with `agent.feedback()` and turns what it sees into a lesson
-with `agent.propose(text, why)`. A lesson goes live only when you approve it, and before that it can be tried on old
-tasks (`ctx.trial`).
+with `agent.propose(text, why, sources)`, after reading the ones it has with `agent.lessons()` (accepted, waiting,
+refused) so it repeats none. One drawn from a single task takes the place of the one still waiting from it. A lesson
+goes live only when you approve it, and before that it can be tried on old tasks (`ctx.trial`).
 
 **Sleeping.** An agent that is quiet for `sleepAfterMinutes` is put to sleep and uses no CPU. The next task wakes it, and waits until
 it answers.

@@ -11,7 +11,7 @@ import { openSandbox, type Sandbox, type SandboxOptions } from './sandbox.ts';
 import type { Client } from './http.ts';
 import { NotFoundError, PartError, RateLimitError } from './errors.ts';
 import { query } from './http.ts';
-import type { Answer, Block, Fact, Json, ModelAccess, ModelProvider, SessionFile, Step, Task } from './types.ts';
+import type { Answer, Block, Fact, Json, ModelAccess, ModelProvider, Precedent, SessionFile, Step, Task } from './types.ts';
 import { usageOf } from './usage.ts';
 
 /** Two JSON values with the same content, whatever the order of their keys. */
@@ -37,6 +37,8 @@ export interface Delivery {
   lessons: { version: number; items: string[] };
   /** Its session's files, without their bytes: what an ai from before sessions' files does not send. */
   files?: SessionFile[];
+  /** Its tenant's judged tasks, as files to search: what an ai from before precedents does not send. */
+  precedents?: Precedent[];
   /** Where it reports the steps spredr cannot see, when its owner keeps what it does (capture.ts); absent or null, none. */
   capture?: CaptureTarget | null;
 }
@@ -50,6 +52,10 @@ export interface Context {
   thread: string | null;
   /** The live lessons this task carries: put them in the prompt. */
   lessons: string[];
+  /** Tasks a person judged (its tenant's, newest first, never the one a trial replays), each as a file: what came in,
+   *  what the agent did, what was right. Search them for the ones like this task (Rein) rather than putting them all in
+   *  the prompt: each holds for cases like it, not as a rule. */
+  precedents: Precedent[];
   /** A trial replays an old task with new lessons: do nothing real. */
   trial: boolean;
   /** Asks before an action and returns the answer; the first time the task stops here and comes back with it. Asked
@@ -294,7 +300,7 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
     throw PAUSED;
   }
   return {
-    task, tenant, thread, lessons: delivery.lessons.items, trial: task.trial,
+    task, tenant, thread, lessons: delivery.lessons.items, precedents: delivery.precedents ?? [], trial: task.trial,
     modelAccess(provider) {
       const base = MODEL_BASES[provider];
       if (!reach?.modelUrl || !reach.mcpKey || !base) return null;

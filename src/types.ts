@@ -119,10 +119,19 @@ export interface Lesson {
   id: string;
   tenant: string;
   text: string;
+  /** What to do, or what never to do. */
+  kind: 'do' | 'dont';
   why: string;
   sources: string[];
   by: string;
   status: 'proposed' | 'accepted' | 'refused' | 'retired';
+}
+
+/** A task a person judged, as a file to search: what came in, what the agent did, what was right. A case for cases
+ *  like it, never a rule (Rein reads it as one of its files). */
+export interface Precedent {
+  path: string;
+  text: string;
 }
 
 export interface LessonVersion {

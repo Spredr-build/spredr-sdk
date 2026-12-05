@@ -68,12 +68,16 @@ test('what the handler returns is the result, what it throws is the error; both 
   assert.deepEqual(await resultOf(ai, 'tsk_3'), { attempt: 1, result: null }, 'nothing returned is a null result');
 });
 
-test('ctx carries the task, its lessons and whether it is a trial', async (t) => {
+test('ctx carries the task, its lessons, its precedents and whether it is a trial', async (t) => {
   let seen: unknown;
-  const { ai, give } = await running(t, { reply: (_, ctx) => { seen = { id: ctx.task.id, lessons: ctx.lessons, trial: ctx.trial }; return 'ok'; } });
-  await give(delivery('reply', {}, { lessons: ['Offer two times'], trial: true }));
+  const { ai, give } = await running(t, { reply: (_, ctx) => { seen = { id: ctx.task.id, lessons: ctx.lessons, precedents: ctx.precedents, trial: ctx.trial }; return 'ok'; } });
+  const precedent = { path: 'precedents/reply/tsk_0.md', text: 'Precedente: …\nLo correcto era: Sí, con Nequi.' };
+  await give(delivery('reply', {}, { lessons: ['Offer two times'], precedents: [precedent], trial: true }));
   await resultOf(ai);
-  assert.deepEqual(seen, { id: 'tsk_1', lessons: ['Offer two times'], trial: true });
+  assert.deepEqual(seen, { id: 'tsk_1', lessons: ['Offer two times'], precedents: [precedent], trial: true });
+  await give(delivery('reply', {}, { id: 'tsk_2' }));
+  await resultOf(ai, 'tsk_2');
+  assert.deepEqual((seen as { precedents: unknown }).precedents, [], 'an ai from before precedents sends none');
 });
 
 test('ctx.modelAccess gives each provider\'s SDK its base through spredr, named after the task, and the MCP key; null without them', async (t) => {
@@ -207,6 +211,13 @@ test('the agent reads the feedback on its tasks and proposes lessons', async (t)
   await agent.propose('Offer two times', 'three customers asked', ['tsk_1']);
   assert.equal(ai.seen.at(-2)?.path, '/agent/feedback?after=3');
   assert.deepEqual(ai.last('/agent/lessons')?.json, { text: 'Offer two times', why: 'three customers asked', sources: ['tsk_1'] });
+});
+
+test('the agent reads its own lessons as they stand before proposing more', async (t) => {
+  const lesson = { id: 'les_1', tenant: '', text: 'Offer two times', kind: 'do', why: '', sources: ['tsk_1'], by: 'agent', status: 'refused' };
+  const { ai, agent } = await running(t, {}, (request) => (request.path === '/agent/lessons' && request.method === 'GET' ? { body: { lessons: [lesson] } } : undefined));
+  assert.deepEqual(await agent.lessons(), [lesson]);
+  assert.equal(ai.seen.at(-1)?.method, 'GET');
 });
 
 test('without its variables an agent says which one is missing', () => {

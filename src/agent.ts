@@ -15,7 +15,7 @@ import { client, query, type Client, type ClientOptions } from './http.ts';
 import { validated, type InferInput, type InferOutput, type StandardSchemaV1 } from './schema.ts';
 import { aiVerifier, privateKeyOf, type Incoming } from './sign.ts';
 import { asTask, tagConsole } from './tag.ts';
-import type { Feedback, Json, Kinds, Task } from './types.ts';
+import type { Feedback, Json, Kinds, Lesson, Task } from './types.ts';
 
 export type { Context, Delivery } from './context.ts';
 
@@ -269,8 +269,15 @@ export class Agent<K extends Kinds = {}> {
     return (await this.#client.call<{ feedback: (Feedback & { task: Task | null })[] }>('GET', `/agent/feedback${query({ after: after || undefined })}`)).feedback;
   }
 
-  /** Proposes a lesson to its owner, drawn from feedback. */
+  /** Proposes a lesson to its owner, drawn from feedback. One drawn from a single task takes the place of the one
+   *  still waiting from that task: what it learned last from a task is what was said last about it. */
   async propose(text: string, why = '', sources: string[] = []): Promise<void> {
     await this.#client.call('POST', '/agent/lessons', { text, why, sources });
+  }
+
+  /** Its own lessons as they stand: accepted, waiting for its owner, refused (never retired ones). Read before
+   *  proposing, so it repeats none and does not ask again for one its owner said no to. */
+  async lessons(): Promise<Lesson[]> {
+    return (await this.#client.call<{ lessons: Lesson[] }>('GET', '/agent/lessons')).lessons;
   }
 }

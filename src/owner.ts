@@ -34,8 +34,8 @@ export class Spredr {
     return (await this.#client.call<{ agents: AgentInfo[] }>('GET', '/agents')).agents;
   }
 
-  /** Turns a spredr service into an agent: ai writes its keys into the service and deploys it again. A deploy spredr
-   *  refuses (redeploy.status «failed») leaves the agent made: deploy the service again once that is fixed. */
+  /** Turns a spredr deployment into an agent: ai writes its keys into its variables and deploys it again. A deploy
+   *  spredr refuses (redeploy.status «failed») leaves the agent made: deploy it again once that is fixed. */
   async register(name: string, service: string, options: { redeploy?: boolean } = {}): Promise<AgentInfo & { redeploy: Redeploy }> {
     const made = await this.#client.call<{ agent: AgentInfo; redeploy: Redeploy }>('POST', '/agents', { name, service, ...options });
     return { ...made.agent, redeploy: made.redeploy };
@@ -137,15 +137,17 @@ export class OwnedAgent {
     return { ...rotated.agent, redeploy: rotated.redeploy };
   }
 
-  /** A backend that may give this agent tasks. With `service`, ai writes its key there; with `publicKey`, the private
-   *  one never leaves you; with neither, the private key comes back this once. With `everything` and a `callbackUrl`, it
-   *  is an events webhook: it hears about every task of the agent (task.created, done, failed, paused, canceled). */
-  async addCaller(name: string, options: { service?: string; publicKey?: string; callbackUrl?: string; everything?: boolean; redeploy?: boolean } = {}) {
-    return this.#client.call<{ caller: { id: string; name: string; publicKey: string; callbackUrl: string }; privateKey?: string }>('POST', `${this.#path}/callers`, { name, ...options });
+  /** A backend that may give this agent tasks. With `publicKey`, the private one never leaves you; without it, the
+   *  private key comes back this once. `env` holds what the backend saves for `new Caller()` (SPREDR_CALLER_ID,
+   *  SPREDR_CALLER_KEY when spredr made it, SPREDR_AGENT, SPREDR_AI_URL, SPREDR_AI_KEY). With `everything` and a
+   *  `callbackUrl`, it is an events webhook: it hears about every task of the agent (task.created, done, failed, paused,
+   *  canceled). */
+  async addCaller(name: string, options: { publicKey?: string; callbackUrl?: string; everything?: boolean } = {}) {
+    return this.#client.call<{ caller: { id: string; name: string; publicKey: string; callbackUrl: string }; privateKey?: string; env: { [name: string]: string } }>('POST', `${this.#path}/callers`, { name, ...options });
   }
 
   async callers() {
-    return (await this.#client.call<{ callers: { id: string; name: string; service: string; callbackUrl: string }[] }>('GET', `${this.#path}/callers`)).callers;
+    return (await this.#client.call<{ callers: { id: string; name: string; callbackUrl: string; everything: boolean }[] }>('GET', `${this.#path}/callers`)).callers;
   }
 
   async removeCaller(id: string): Promise<void> {

@@ -23,7 +23,7 @@ test('each owner call goes to its path with its method and body, carrying the to
     ['stopTraces', (_, shop) => shop.stopTraces(), 'DELETE', '/agents/shop/traces', undefined],
     ['remove', (_, shop) => shop.remove(), 'DELETE', '/agents/shop', undefined],
     ['rotateKey', (_, shop) => shop.rotateKey({ redeploy: true }), 'POST', '/agents/shop/rotate', { redeploy: true }],
-    ['addCaller', (_, shop) => shop.addCaller('shop-api', { service: 'shop-api', everything: true, callbackUrl: 'https://shop.example.com/cb' }), 'POST', '/agents/shop/callers', { name: 'shop-api', service: 'shop-api', everything: true, callbackUrl: 'https://shop.example.com/cb' }],
+    ['addCaller', (_, shop) => shop.addCaller('shop-api', { everything: true, callbackUrl: 'https://shop.example.com/cb' }), 'POST', '/agents/shop/callers', { name: 'shop-api', everything: true, callbackUrl: 'https://shop.example.com/cb' }],
     ['callers', (_, shop) => shop.callers(), 'GET', '/agents/shop/callers', undefined],
     ['removeCaller', (_, shop) => shop.removeCaller('cl_1'), 'DELETE', '/agents/shop/callers/cl_1', undefined],
     ['schedule', (_, shop) => shop.schedule('morning', 'digest', '0 8 * * *', { tz: 'America/Bogota' }), 'POST', '/agents/shop/schedules', { name: 'morning', kind: 'digest', cron: '0 8 * * *', tz: 'America/Bogota' }],

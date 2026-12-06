@@ -26,11 +26,12 @@ export interface Callback {
 
 function need(value: string | undefined, name: string): string {
   const found = value || process.env[name];
-  if (!found) throw new Error(`${name} is not set: link this backend to its agent in spredr (it writes the variables), or pass the options.`);
+  if (!found) throw new Error(`${name} is not set: save the env addCaller() gave in this backend's variables, or pass the options.`);
   return found;
 }
 
-/** A backend linked to one agent. With no options it reads the variables spredr writes into a linked service; give it
+/** A backend linked to one agent. With no options it reads the variables addCaller() gave (its `env`, saved where your
+ *  backend keeps its secrets); give it
  *  the agent's kinds (`new Caller<KindsOf<typeof assistant>>()`) and TypeScript checks every name, input and result. */
 export class Caller<K extends Kinds = AnyKinds> extends Tasks<K> {
   #id: string;
@@ -44,7 +45,7 @@ export class Caller<K extends Kinds = AnyKinds> extends Tasks<K> {
     this.#verify = checkWith ? aiVerifier(checkWith) : null;
   }
 
-  /** The same as `new Caller(overrides)`: from the variables spredr writes into a linked service. */
+  /** The same as `new Caller(overrides)`: from the variables addCaller() gave. */
   static fromEnv<K extends Kinds = AnyKinds>(overrides: Partial<CallerOptions> = {}): Caller<K> {
     return new Caller<K>(overrides);
   }

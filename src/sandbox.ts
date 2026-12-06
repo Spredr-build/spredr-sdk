@@ -1,5 +1,5 @@
 // A task's sandbox (ctx.sandbox): a short-lived machine for this task, to run commands and read and write files in it.
-// spredr opens it on a machine of its own (never beside anyone's services), closed to the network for now, with no keys
+// spredr opens it on a machine of its own (never beside anyone's agents), closed to the network for now, with no keys
 // of yours inside, and ends it when the task ends, when its time is up, or when it sits idle.
 //
 //   const box = await ctx.sandbox({ kind: 'code', purpose: 'Run the tests' });   // at once: it starts while you go on

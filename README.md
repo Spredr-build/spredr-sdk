@@ -5,7 +5,7 @@
 <h1 align="center">@spredr/sdk</h1>
 
 <p align="center">
-  <b>AI agents that run as your own services.</b><br>
+  <b>AI agents that work for you, built from your own repo.</b><br>
   They take tasks, ask before they act, remember your customers, learn from your corrections, and sleep when idle.
 </p>
 
@@ -34,7 +34,7 @@
 
 ## What it is
 
-`@spredr/sdk` is how you build an AI agent as an ordinary Node service and run it on [spredr](https://spredr.cloud).
+`@spredr/sdk` is how you build an AI agent as an ordinary Node program and run it on [spredr](https://spredr.cloud).
 Your code says what the agent does, and calls the model you choose (Claude, OpenAI, Gemini or your own) with your own
 key. spredr runs it like any other backend and adds what an agent needs to be trusted with real work:
 
@@ -54,13 +54,13 @@ and by you to manage it (`Spredr`). [Three pieces, one agent](#three-pieces-one-
 - **Node 22.12 or newer.** The SDK has no dependencies of its own. Writing in Python? The same SDK is on PyPI:
   `pip install spredr` ([spredr for Python](https://spredr.cloud/docs/python)), and both run one shared contract
   (`test/contract.json`).
-- **A Git repository** (GitHub or GitLab) with the agent's code: spredr builds it and runs it as a service.
-- **A key for the model you use**, kept as a variable of that service (`spredr vars set shop-agent ANTHROPIC_API_KEY=…`).
+- **A Git repository** (GitHub or GitLab) with the agent's code: spredr builds it and runs it.
+- **A key for the model you use**, kept as one of the agent's variables (`spredr vars set shop-agent ANTHROPIC_API_KEY=…`).
   spredr never calls the model for you and never sits between your agent and it.
-- **Optionally, a backend on spredr** that gives the agent its tasks with `Caller`.
+- **Optionally, your backend**, wherever it runs, giving the agent its tasks with `Caller`.
 
-Nothing to copy between them: when you register the agent and link a backend, spredr writes each side's keys into its
-service's variables. The [Quick start](#quick-start) takes you from nothing to a first answer in five steps.
+When you register the agent, spredr writes its keys into the agent's variables; when you link a backend, you get its
+variables once, to keep with its secrets. The [Quick start](#quick-start) takes you from nothing to a first answer in five steps.
 
 ## Why spredr for your agents
 
@@ -81,13 +81,13 @@ service's variables. The [Quick start](#quick-start) takes you from nothing to a
 - **Yours to watch and to take.** Each task is a trace with its steps, tokens and cost, sent to your
   OpenTelemetry tools (Langfuse, Datadog, Honeycomb); every task exports as NDJSON.
 - **Built to be trusted.** Every request signed, no shared secrets, no dependencies, typed end to end, and tested:
-  70 tests over 98% of the code, plus the SDK against spredr's real agents service on every change there.
+  70 tests over 98% of the code, plus the SDK against spredr's real ai on every change there.
 
-Agents run as your plan's services, with their tasks included: see [pricing](https://spredr.cloud/pricing).
+Agents run on your plan, with their tasks included: see [pricing](https://spredr.cloud/pricing).
 
 ## Three pieces, one agent
 
-An agent on spredr is a normal service: your code, your repo, deployed like any backend. This package is how the
+An agent on spredr is a normal program: your code, your repo, built and run by spredr. This package is how the
 three parties around it talk to each other.
 
 | You are | You use | You can |
@@ -104,8 +104,8 @@ three parties around it talk to each other.
 ships its types.
 
 **No shared secrets.** Every request is signed with ed25519, and each side keeps only the other's public key. When you
-register an agent or link a backend, spredr writes the keys into that service's variables for you: there is nothing to
-copy or paste.
+register an agent, spredr writes its keys into the agent's variables for you; when you link a backend, its private key
+is shown once (or the backend brings its own public key and the private one never leaves it).
 
 ## Quick start
 
@@ -178,15 +178,13 @@ day is marked slow, and one past what 95 % cost is marked costly: the 95th perce
 It compares an agent with itself, since a support agent and a code reviewer cost very different things. The marks
 appear once the agent has 20 finished tasks in that day; with fewer there is nothing to compare against.
 
-**3. Deploy it and make it an agent**
+**3. Deploy it**
 
 Push it to a repo, then:
 
 ```sh
-# a service, built from your repo
-spredr new you/shop-agent --port 8080
-# the service becomes the agent «shop»
-spredr agents add shop shop-agent
+# the agent «shop», built from your repo and registered with ai before its first deploy
+spredr new you/shop-agent --name shop --port 8080 --deploy
 ```
 
 **4. Give it a task**
@@ -200,13 +198,14 @@ spredr ask shop reply '{"text":"Are you open on Sunday?"}'
 ```ts
 import { Spredr } from '@spredr/sdk';
 
-// once, with your token: link your backend's service to the agent
-// reads SPREDR_TOKEN
-await new Spredr().agent('shop').addCaller('shop-api', { service: 'shop-api' });
+// once, with your token (reads SPREDR_TOKEN): link your backend to the agent
+const { env } = await new Spredr().agent('shop').addCaller('shop-api');
+// save env (SPREDR_CALLER_ID, SPREDR_CALLER_KEY, SPREDR_AGENT, SPREDR_AI_URL, SPREDR_AI_KEY) where shop-api keeps its
+// secrets: the key is shown this once
 ```
 
 ```ts
-// in shop-api: the variables are already there
+// in shop-api, with those variables
 import { Caller } from '@spredr/sdk';
 
 const { reply } = await new Caller().result('reply', { text: 'Are you open on Sunday?' });
@@ -345,7 +344,7 @@ const log = pino({ mixin: () => ({ task: currentTask() ?? undefined }) });
 ### A sandbox for a task
 
 A task can open a short-lived machine of its own to run commands, read and write files, or drive a browser. spredr
-opens it on a machine apart from every service (gVisor, no capabilities, a read-only root), ends it when the task
+opens it on a machine apart from every agent (gVisor, no capabilities, a read-only root), ends it when the task
 ends, when its time is up or when it sits idle, and shows each step in the agent's Sandbox page. Its kinds: `data`
 (files and tables, never any network), `code` and `browser`.
 
@@ -393,7 +392,7 @@ allows, a kind that is off, or no room right now: try again in a moment) from it
 ```ts
 import { Caller } from '@spredr/sdk';
 
-// reads the variables spredr wrote into this service
+// reads the variables addCaller() gave you
 const agent = new Caller();
 
 // title: what the owner reads in the panel for this task («Refund for order 1042»); optional, one line
@@ -487,10 +486,10 @@ import { Spredr } from '@spredr/sdk';
 const spredr = new Spredr();
 const shop = spredr.agent('shop');
 
-// a service becomes an agent
+// a deployment becomes an agent
 await spredr.register('shop', 'shop-agent');
-// a backend may call it
-await shop.addCaller('shop-api', { service: 'shop-api' });
+// a backend may call it: env is what it saves for new Caller()
+const { env } = await shop.addCaller('shop-api');
 // a task every morning at 8, Bogotá time
 await shop.schedule('morning', 'digest', '0 8 * * *', { tz: 'America/Bogota' });
 // a webhook URL that makes tasks: each POST to it is a «new-order» task whose input is { body, headers }, the JSON
@@ -569,7 +568,8 @@ doing anything. A cap reached comes straight back to you. Each side takes the sa
 
 ## Variables
 
-spredr writes these into your services when you register an agent or link a backend. You only set `SPREDR_TOKEN`.
+spredr writes the agent's into its variables when you register it; a backend's come once from `addCaller()` (its
+`env`), for you to keep with that backend's secrets. You only set `SPREDR_TOKEN`.
 
 | Variable | Read by | What it is |
 |---|---|---|
@@ -582,7 +582,7 @@ spredr writes these into your services when you register an agent or link a back
 
 ## Plans
 
-An agent runs as one of your plan's services, so Starter runs up to 6 and Pro up to 10. The plan also sets the tasks a
+Your plan sets how many agents run: Starter up to 6 and Pro up to 10. The plan also sets the tasks a
 month, how much each agent remembers and how long finished tasks are kept. Exporting and traces are always included.
 
 **Long tasks.** A task keeps up to its plan's steps and notes (1,000 today). Past it the task keeps working and

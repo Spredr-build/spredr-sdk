@@ -91,7 +91,7 @@ function read(request: IncomingMessage): Promise<Buffer | null> {
 
 const need = (value: string | undefined, name: string): string => {
   const found = value || process.env[name];
-  if (!found) throw new Error(`${name} is not set: register this service as an agent on spredr (it writes the variables), or pass the options.`);
+  if (!found) throw new Error(`${name} is not set: register this deployment as an agent on spredr (it writes the variables), or pass the options.`);
   return found;
 };
 

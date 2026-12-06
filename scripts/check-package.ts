@@ -14,7 +14,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc');
 const work = mkdtempSync(join(tmpdir(), 'spredr-sdk-'));
 try {
-  const tarball = execFileSync('npm', ['pack', '--silent', '--pack-destination', work], { cwd: ROOT, encoding: 'utf8' }).trim().split('\n').at(-1) ?? '';
+  // a real tarball even under `npm publish --dry-run`, whose dry run npm would otherwise pass on to this pack
+  const tarball = execFileSync('npm', ['pack', '--silent', '--dry-run=false', '--pack-destination', work], { cwd: ROOT, encoding: 'utf8' }).trim().split('\n').at(-1) ?? '';
   const installed = join(work, 'node_modules', '@spredr', 'sdk');
   mkdirSync(installed, { recursive: true });
   execFileSync('tar', ['xzf', join(work, tarball), '-C', installed, '--strip-components=1']);

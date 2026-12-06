@@ -3,7 +3,7 @@
   "version": "0.5.0",
   "description": "Talk to agents on spredr: run an agent, give it tasks from your backend, and manage it with your token. No dependencies.",
   "type": "module",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "Apache-2.0",
   "author": "Candhrly, LLC (https://spredr.cloud)",
   "keywords": [
     "spredr",
@@ -30,6 +30,7 @@
     "dist",
     "README.md",
     "LICENSE",
+    "NOTICE",
     "TRADEMARKS.md"
   ],
   "sideEffects": false,

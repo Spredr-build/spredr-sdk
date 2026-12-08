@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@spredr/sdk"><img src="https://img.shields.io/npm/v/@spredr/sdk?color=C2410C&label=npm" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/@spredr/sdk"><img src="https://img.shields.io/npm/v/@spredr/sdk?color=2A55D6&label=npm" alt="npm version"></a>
   <img src="https://img.shields.io/badge/dependencies-0-14161C" alt="no dependencies">
   <img src="https://img.shields.io/badge/node-%E2%89%A522.12-14161C" alt="Node 22.12 or newer">
   <a href="https://unpkg.com/@spredr/sdk/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14161C" alt="License: Apache 2.0"></a>

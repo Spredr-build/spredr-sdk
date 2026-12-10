@@ -352,7 +352,7 @@ export interface TenantInfo {
 }
 
 /** The providers an agent reaches through spredr with its owner's key (Conexiones › Modelos). */
-export type ModelProvider = 'anthropic' | 'openai' | 'xai';
+export type ModelProvider = 'anthropic' | 'openai' | 'xai' | 'azure';
 
 /** Where a task's calls to a model go (ctx.modelAccess): the provider's own SDK takes both as they are. */
 export interface ModelAccess {

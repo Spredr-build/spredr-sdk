@@ -161,8 +161,9 @@ const STREAM_FLUSH_CHARS = 2_000;
 const STEPS_PER_REPORT = 50;
 const STEPS_FLUSH_MS = 250;
 
-/** Where each provider's SDK expects its base: Anthropic's adds /v1 itself, OpenAI's and xAI's take it in the base. */
-const MODEL_BASES: { [provider in ModelProvider]: string } = { anthropic: 'anthropic', openai: 'openai/v1', xai: 'xai/v1' };
+/** Where each provider's SDK expects its base: Anthropic's adds /v1 itself, OpenAI's, xAI's and Azure's (OpenAI's SDK,
+ *  its deployment as the model) take it in the base. */
+const MODEL_BASES: { [provider in ModelProvider]: string } = { anthropic: 'anthropic', openai: 'openai/v1', xai: 'xai/v1', azure: 'azure/v1' };
 
 /** What a context reaches besides ai: where its calls to a model go (SPREDR_MODEL_URL), the key it sends there and to
  *  the gateway (SPREDR_MCP_KEY), and the fetch it does it with. */

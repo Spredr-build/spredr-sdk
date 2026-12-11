@@ -30,11 +30,16 @@ import type { Client } from './http.ts';
 import { signedHeaders } from './sign.ts';
 import type { Step } from './types.ts';
 
-export type SandboxKind = 'data' | 'code' | 'browser';
+export type SandboxKind = 'data' | 'code' | 'browser' | 'project';
 
 export interface SandboxOptions {
-  /** data: files and tables, never any network. code: run and test code. browser: a headless Chrome (soon). */
+  /** data: files and tables, never any network. code: run and test code. browser: a headless Chrome. project: a
+   *  company's project as on a laptop, with Docker for the database its docker-compose.yml describes (a machine of its
+   *  own; its variables, saved in the agent's settings, wait in /work/.spredr/env). */
   kind: SandboxKind;
+  /** The kind to open instead when `kind` is off for this agent or its plan: `{ kind: 'project', fallback: 'code' }`
+   *  opens a project box where its owner turned them on, and a code box everywhere else, with no refusal to handle. */
+  fallback?: SandboxKind;
   /** small, medium or large; your agent's settings in spredr otherwise. Never past what its plan allows. */
   size?: 'small' | 'medium' | 'large';
   /** The most minutes it may live; your agent's settings otherwise, never past the plan's. */
@@ -75,6 +80,7 @@ export interface SandboxBrowser {
 export interface Sandbox {
   /** Its id, once spredr answered the open ('' until then: `await box.ready()` to be sure). */
   readonly id: string;
+  /** The kind asked for: with a fallback the one opened is either (a project box has `docker`; a code box does not). */
   readonly kind: SandboxKind;
   /** Runs a command in bash, in /work (or `cwd` under it), at most `timeoutSeconds` (60 by default, 600 at most). */
   exec(command: string, options?: { cwd?: string; env?: Record<string, string>; timeoutSeconds?: number; title?: string }): Promise<ExecResult>;
@@ -154,7 +160,7 @@ async function askUntilPlaced(deps: SandboxDeps, options: SandboxOptions, key: s
   for (let first = true; !opened?.sandbox.url && (first || Date.now() < deadline); first = false) {
     const asked = Date.now();
     try {
-      const answer: unknown = await deps.client.call('POST', `${deps.taskPath}/sandboxes`, { key, kind: options.kind, ...(options.size ? { size: options.size } : {}), ...(options.minutes ? { minutes: options.minutes } : {}), ...(options.purpose ? { purpose: options.purpose } : {}) });
+      const answer: unknown = await deps.client.call('POST', `${deps.taskPath}/sandboxes`, { key, kind: options.kind, ...(options.fallback ? { fallback: options.fallback } : {}), ...(options.size ? { size: options.size } : {}), ...(options.minutes ? { minutes: options.minutes } : {}), ...(options.purpose ? { purpose: options.purpose } : {}) });
       if (isOpened(answer)) opened = answer;
     } catch (error) {
       if (error instanceof SpredrError && error.code) throw new SandboxUnavailable(error.status, error.message, error.trace, error.code);

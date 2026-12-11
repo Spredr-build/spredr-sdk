@@ -12,7 +12,7 @@ import type { Step } from '../src/types.ts';
 const ID = 'sbx_aaaaaaaaaaaaaaaaaaaa';
 const pair = generateKeyPairSync('ed25519');
 
-function world(options: { refuse?: SpredrError; boxAnswers?: (path: string) => Response } = {}) {
+function world(options: { refuse?: SpredrError; boxAnswers?: (path: string) => Response; waiting?: string } = {}) {
   const asked: { method: string; path: string; body: unknown }[] = [];
   const steps: Step[] = [];
   const requests: { url: string; method: string; headers: Record<string, string>; body: string }[] = [];
@@ -21,12 +21,15 @@ function world(options: { refuse?: SpredrError; boxAnswers?: (path: string) => R
       async call<T>(method: string, path: string, body?: unknown): Promise<T> {
         asked.push({ method, path, body });
         if (options.refuse) throw options.refuse;
-        const answer: unknown = method === 'POST' ? { sandbox: { id: ID, state: 'ready', kind: 'code', url: `https://box-1.box.spredr.test/${ID}` } } : null;
+        const answer: unknown = method !== 'POST' ? null
+          : options.waiting ? { sandbox: { id: ID, state: 'placing', kind: 'code', url: '', waiting: options.waiting } }
+          : { sandbox: { id: ID, state: 'ready', kind: 'code', url: `https://box-1.box.spredr.test/${ID}` } };
         return answer as T;
       },
     },
     taskPath: '/agent/tasks/task_1',
     attempt: 2,
+    openWaitMs: 30,
     signer: { from: 'ag_support', key: pair.privateKey },
     report: async (step) => { steps.push(step); },
     fetch: async (input, init) => {
@@ -86,6 +89,16 @@ test('a refusal comes as SandboxUnavailable with its code: from ready() and from
   assert.equal(requests.length, 0, 'nothing reached a machine');
   assert.deepEqual(steps.map((step) => [step.name, step.ok]), [['Opens a computer', false]]);
   await box.close();
+});
+
+test('no machine took it in time: it is closed, and its error says on whose side and what it waited on (X09), never only «did not start»', async () => {
+  const waiting = 'The last machine spredr started did not start: its install stopped while securing itself (step 4 of 5). spredr starts another one in a moment.';
+  const { deps, asked, steps } = world({ waiting });
+  const box = openSandbox(deps, { kind: 'code' }, '1');
+  await assert.rejects(box.ready(), (error: unknown) => error instanceof SandboxUnavailable && error.code === 'X09' && error.message === `The sandbox did not start: no machine of spredr's took it in time. ${waiting}`);
+  assert.deepEqual(asked.at(-1), { method: 'DELETE', path: `/agent/tasks/task_1/sandboxes/${ID}`, body: undefined }, '10 Dec 2026: it lived on as «Done» until its task ended');
+  assert.deepEqual(steps.map((step) => [step.name, step.ok]), [['Opens a computer', false]]);
+  assert.match(steps[0]?.detail ?? '', /securing itself/, 'the session\'s step says it too');
 });
 
 test('it comes back at once: the open goes on while the agent does, and the first call waits for it', async () => {

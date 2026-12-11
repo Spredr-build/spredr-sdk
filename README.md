@@ -385,7 +385,10 @@ const total = await web.text('#total');
 
 A sandbox that cannot open throws `SandboxUnavailable` with its code (no hours left, as many open as the plan
 allows, a kind that is off, or no room right now: try again in a moment) from its first call, or from
-`await box.ready()` if you want to know before; one that is gone throws `SandboxStopped`.
+`await box.ready()` if you want to know before; one that is gone throws `SandboxStopped`. When none of spredr's
+machines took it in time, the code is `X09` and the message says what it waited on (a machine starting, and the step
+it reached): that is on spredr's side, never your task's, so tell the person in plain words and offer to go on without
+it or try again in a few minutes.
 
 ## Your backend
 

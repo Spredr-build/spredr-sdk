@@ -90,13 +90,15 @@ export interface Sandbox {
   close(): Promise<void>;
 }
 
-/** It could not be opened: no hours left (X05), as many open as the plan allows (X07), a kind that is off (X08), or no
- *  room right now (X06, try again in a moment). `code` says which. */
+/** It could not be opened: no hours left (X05), as many open as the plan allows (X07), a kind that is off (X08), no
+ *  room right now (X06, try again in a moment), or no machine of spredr's took it in time (X09: on spredr's side, never
+ *  the task's; its message says what it waited on). `code` says which. */
 export class SandboxUnavailable extends SpredrError {}
 /** It is gone: its time ran out, it sat idle, its owner stopped it, or its machine went away. Open another. */
 export class SandboxStopped extends SpredrError {}
 
-interface Opened { sandbox: { id: string; state: string; kind: string; url: string } }
+/** `waiting`: while no machine has taken it, what it waits on in spredr's words (a machine starting, and its step). */
+interface Opened { sandbox: { id: string; state: string; kind: string; url: string; waiting?: string } }
 /** Where an open sandbox answers. */
 interface Where { id: string; url: string }
 
@@ -110,6 +112,8 @@ export interface SandboxDeps {
   fetch?: typeof fetch;
   /** Milliseconds a call to the sandbox may take beyond its command's own time. */
   slackMs?: number;
+  /** Milliseconds an open keeps asking while it starts (OPEN_WAIT_MS). */
+  openWaitMs?: number;
 }
 
 /** How long an open keeps asking for its sandbox (the same key: the same sandbox) while it starts: when no machine has
@@ -146,7 +150,7 @@ export function openSandbox(deps: SandboxDeps, options: SandboxOptions, key: str
 
 async function askUntilPlaced(deps: SandboxDeps, options: SandboxOptions, key: string): Promise<Where> {
   let opened: Opened | null = null;
-  const deadline = Date.now() + OPEN_WAIT_MS;
+  const deadline = Date.now() + (deps.openWaitMs ?? OPEN_WAIT_MS);
   for (let first = true; !opened?.sandbox.url && (first || Date.now() < deadline); first = false) {
     const asked = Date.now();
     try {
@@ -156,9 +160,17 @@ async function askUntilPlaced(deps: SandboxDeps, options: SandboxOptions, key: s
       if (error instanceof SpredrError && error.code) throw new SandboxUnavailable(error.status, error.message, error.trace, error.code);
       throw error;
     }
-    if (!opened?.sandbox.url && Date.now() - asked < OPEN_PAUSE_MS) await new Promise((done) => setTimeout(done, OPEN_PAUSE_MS));
+    if (!opened?.sandbox.url && Date.now() - asked < OPEN_PAUSE_MS) await new Promise((done) => setTimeout(done, Math.min(OPEN_PAUSE_MS, Math.max(0, deadline - Date.now()))));
   }
-  if (!opened?.sandbox.url) throw new SandboxUnavailable(503, 'The sandbox did not start in time: try again in a moment.', '', 'X06');
+  if (!opened?.sandbox.url) {
+    const waiting = opened?.sandbox.waiting ?? '';
+    // given up on: closed now, so it ends as never started (with what it waited on) instead of living on until the task
+    // ends, and the session shows it at once
+    if (opened) await deps.client.call('DELETE', `${deps.taskPath}/sandboxes/${encodeURIComponent(opened.sandbox.id)}`).catch(() => undefined);
+    throw waiting
+      ? new SandboxUnavailable(503, `The sandbox did not start: no machine of spredr's took it in time. ${waiting}`, '', 'X09')
+      : new SandboxUnavailable(503, 'The sandbox did not start in time: try again in a moment.', '', 'X06');
+  }
   return { id: opened.sandbox.id, url: opened.sandbox.url };
 }
 

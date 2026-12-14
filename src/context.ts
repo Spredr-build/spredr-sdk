@@ -24,10 +24,49 @@ function sameJson(a: unknown, b: unknown): boolean {
   return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameJson(Reflect.get(a, key), Reflect.get(b, key)));
 }
 
+/** The task before this one in its conversation (its thread): what was asked, how it ended, each step it took. */
+export interface Before {
+  id: string;
+  kind: string;
+  title: string;
+  status: string;
+  input: Json;
+  result: Json;
+  error: string;
+  steps: { kind: string | null; name: string | null; ok: boolean | null; detail: string | null }[];
+}
+
+/** What a session's conversation said so far, for a task of it to read before it works: the message that started it,
+ *  then what its agents asked each other and answered and what people replied there (the newest; `earlier` were cut),
+ *  and its loop's rounds. */
+export interface Talk {
+  started: { by: string; text: string } | null;
+  said: { at: string; by: string; to?: string; person?: boolean; status?: string; text: string }[];
+  earlier: number;
+  rounds: { used: number; of: number | null };
+}
+
+/** A conversation's loop, as the task in it sees it (ctx.loop). */
+export interface Loop {
+  /** This task closes it: the one somebody asked for, that answers last. A part never does. */
+  closes: boolean;
+  /** Its rounds: the parts handed on so far, and how many it may. */
+  used: number;
+  of: number;
+}
+
 export interface Delivery {
   /** Whom ai addressed it to, inside what it signs: an agent refuses one addressed to another. Absent from an older ai. */
   to?: { agent: string };
-  task: { id: string; kind: string; input: Json; attempt: number; by: Task['by']; trial: boolean; judges: string | null; createdAt: string; tenant?: string; thread?: string | null };
+  task: {
+    id: string; kind: string; input: Json; attempt: number; by: Task['by']; trial: boolean; judges: string | null; createdAt: string; tenant?: string; thread?: string | null;
+    /** The language of whoever asked ("es", "en"; "" unknown): answer in it by default. */
+    lang?: string;
+    /** The task before it in its conversation, when there is one. */
+    before?: Before;
+    /** Its session's conversation, when it is a task of one (and of a loop, or something was handed on in it). */
+    talk?: Talk;
+  };
   /** The last answer only: what an ai from before the journal sends. */
   resume: (Answer & { pause: string; action: string; question?: string; data?: Json | null }) | null;
   /** Every answer the task's questions got, in the order asked (free ones too). */
@@ -41,6 +80,8 @@ export interface Delivery {
   precedents?: Precedent[];
   /** Where it reports the steps spredr cannot see, when its owner keeps what it does (capture.ts); absent or null, none. */
   capture?: CaptureTarget | null;
+  /** The notes its owner applied to its files: what to read each file with. */
+  notes?: { path: string; note: string }[];
 }
 
 export interface Context {
@@ -58,6 +99,16 @@ export interface Context {
   precedents: Precedent[];
   /** A trial replays an old task with new lessons: do nothing real. */
   trial: boolean;
+  /** The conversation's loop when this task is in one (a session's message sent with the loop on); null outside one.
+   *  The one that closes it should only close once something was done (worked()), or say why not (unfinished()). */
+  loop: Loop | null;
+  /** Whether this task, or a part it handed on (and theirs), changed something: a command run or a file written in a
+   *  sandbox, its browser's clicks, an app write, a step that says it `did`. Asked of ai, after the steps still held go.
+   *  A loop ends «done» only when this is true and nothing was said unfinished. */
+  worked(): Promise<boolean>;
+  /** Why this task stops short of what was asked, in a line for its owner (at most 300 characters): sent with its
+   *  result, and the loop it closes ends «stopped» with these words. "" takes it back. */
+  unfinished(reason: string): void;
   /** Asks before an action and returns the answer; the first time the task stops here and comes back with it. Asked
    *  again when the task runs again, it gives back the same answer without asking. */
   ask(action: string, question: string, extra?: { options?: string[]; data?: Json }): Promise<Answer>;
@@ -77,7 +128,7 @@ export interface Context {
   /** Runs `work`, times it, and reports it as a step (failed when it throws). Tokens and cost from what it returns, if
    *  `usage` reads them. Done once per task: when the task runs again (after a question, a retry) it gives back what
    *  `work` gave the first time, as JSON, without running it. Put side effects here so they never happen twice. */
-  track<T>(kind: Step['kind'], name: string, work: () => Promise<T>, usage?: (value: T) => Pick<Step, 'model' | 'tokensIn' | 'tokensOut' | 'cacheReadTokens' | 'cacheWriteTokens' | 'costUsd' | 'detail'>): Promise<T>;
+  track<T>(kind: Step['kind'], name: string, work: () => Promise<T>, usage?: (value: T) => Pick<Step, 'model' | 'tokensIn' | 'tokensOut' | 'cacheReadTokens' | 'cacheWriteTokens' | 'costUsd' | 'detail' | 'did'>): Promise<T>;
   /** Where this task's calls to a model go, for the provider's own SDK: `new Anthropic(ctx.modelAccess('anthropic'))`,
    *  `new OpenAI(ctx.modelAccess('openai'))`. Calls made there are this task's: spredr counts them and, when the owner
    *  keeps what their agents do, keeps them for its tenant, encrypted. Null when this agent has no model through
@@ -173,8 +224,22 @@ export interface Reach {
   fetch?: typeof fetch;
 }
 
-export function contextFor(client: Client, delivery: Delivery, signer?: { from: string; key: KeyObject }, reach?: Reach | null): Context {
+/** The most characters a word on why a task stopped short keeps (ai's own limit). */
+const UNFINISHED_MOST = 300;
+
+/** A context, and what its handler said to send with the result (agent.ts). */
+export interface Working { ctx: Context; unfinished(): string }
+
+/** The loop a delivery's conversation says it is in: its rounds, when it has any. */
+function loopOf(task: Delivery['task']): Loop | null {
+  const rounds = task.talk?.rounds;
+  if (!rounds || typeof rounds.of !== 'number' || rounds.of <= 0) return null;
+  return { closes: task.by !== 'agent', used: rounds.used, of: rounds.of };
+}
+
+export function working(client: Client, delivery: Delivery, signer?: { from: string; key: KeyObject }, reach?: Reach | null): Working {
   const { task } = delivery;
+  let unfinished = '';
   let sandboxesAsked = 0;
   const call = client.call.bind(client);
   const began = Date.now();
@@ -300,8 +365,17 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
     await sendSteps();
     throw PAUSED;
   }
-  return {
-    task, tenant, thread, lessons: delivery.lessons.items, precedents: delivery.precedents ?? [], trial: task.trial,
+  const ctx: Context = {
+    task, tenant, thread, lessons: delivery.lessons.items, precedents: delivery.precedents ?? [], trial: task.trial, loop: loopOf(task),
+    async worked() {
+      // what it did is in ai before ai is asked: the steps still gathered go first
+      await sendSteps();
+      const answer = await call<{ task?: { worked?: unknown } }>('GET', path);
+      return answer.task?.worked === true;
+    },
+    unfinished(reason) {
+      unfinished = reason.trim().slice(0, UNFINISHED_MOST);
+    },
     modelAccess(provider) {
       const base = MODEL_BASES[provider];
       if (!reach?.modelUrl || !reach.mcpKey || !base) return null;
@@ -435,4 +509,5 @@ export function contextFor(client: Client, delivery: Delivery, signer?: { from: 
       },
     },
   };
+  return { ctx, unfinished: () => unfinished };
 }

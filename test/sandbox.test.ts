@@ -131,7 +131,7 @@ test('closing it goes through ai; one already gone closes quietly', async () => 
   assert.deepEqual(asked.at(-1), { method: 'DELETE', path: `/agent/tasks/task_1/sandboxes/${ID}`, body: undefined });
 });
 
-test('a Browser sandbox\'s Chrome: each action a signed step named by what it did, and one that cannot be done throws', async () => {
+test('a Browser sandbox\'s Chrome: each action a signed step named by what it did, one that changes the page says it did, and one that cannot be done throws', async () => {
   const said: unknown[] = [];
   const { deps, steps } = world({ boxAnswers: (path) => {
     if (!path.endsWith('/browser')) return new Response('{}');
@@ -146,14 +146,20 @@ test('a Browser sandbox\'s Chrome: each action a signed step named by what it di
   await web.type({ selector: '#email' }, 'laura@example.com', { title: 'Escribe el correo' });
   await web.click('Entrar');
   await assert.rejects(web.click('Salir'), /nothing on the page matches/);
+  await web.look();
+  await web.text();
   assert.deepEqual(said, [
     { action: 'goto', url: 'file:///work/portal.html', title: 'Opens file:///work/portal.html' },
     { action: 'type', text: 'laura@example.com', selector: '#email', title: 'Escribe el correo' },
     { action: 'click', label: 'Entrar', title: 'Clicks «Entrar»' },
     { action: 'click', label: 'Salir', title: 'Clicks «Salir»' },
+    { action: 'look', title: 'Looks at the page' },
+    { action: 'text', title: 'Reads the page' },
   ]);
-  assert.deepEqual(steps.map((step) => [step.name, step.ok, step.sandbox?.action]), [
-    ['Opens a computer', true, 'open'], ['Opens file:///work/portal.html', true, 'browser'], ['Escribe el correo', true, 'browser'], ['Clicks «Entrar»', true, 'browser'], ['Clicks «Salir»', false, 'browser'],
+  // what changes the page is work for its task; a look, a read, or a click that found nothing is not
+  assert.deepEqual(steps.map((step) => [step.name, step.ok, step.sandbox?.action, step.did === true]), [
+    ['Opens a computer', true, 'open', false], ['Opens file:///work/portal.html', true, 'browser', true], ['Escribe el correo', true, 'browser', true], ['Clicks «Entrar»', true, 'browser', true], ['Clicks «Salir»', false, 'browser', false],
+    ['Looks at the page', true, 'browser', false], ['Reads the page', true, 'browser', false],
   ]);
   const code = await openSandbox(deps, { kind: 'code' }, '2');
   assert.throws(() => code.browser(), /open one with kind 'browser'/);

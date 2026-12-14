@@ -26,7 +26,7 @@ export interface Task<Result = Json> {
   result: Result | null;
   error: string;
   attempt: number;
-  by: 'owner' | 'caller' | 'schedule' | 'hook' | 'agent' | 'trial' | 'judge';
+  by: 'owner' | 'caller' | 'schedule' | 'hook' | 'agent' | 'trial' | 'judge' | 'finder';
   key: string | null;
   thread: string | null;
   /** Whom the agent worked for in it ("" is no one in particular). */
@@ -203,6 +203,10 @@ export interface Step {
   /** What the call cost. Absent: spredr prices its tokens at its model's list price and marks it as an estimate. */
   costUsd?: number;
   ok?: boolean;
+  /** It changed something (a commit pushed, a message sent, a record written): what makes its task count as worked,
+   *  and a loop end «done» (ctx.worked). A sandbox's runs and writes, and its browser's clicks and keys, say so on their
+   *  own; say it of a step of your own with ctx.track's `usage` or ctx.step. Never of a read. */
+  did?: boolean;
   /** The sandbox it happened in, and what it did there (exec, write, read): ctx.sandbox() fills it. */
   sandbox?: { id: string; action: string };
 }

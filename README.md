@@ -390,6 +390,29 @@ machines took it in time, the code is `X09` and the message says what it waited 
 it reached): that is on spredr's side, never your task's, so tell the person in plain words and offer to go on without
 it or try again in a few minutes.
 
+### In a session's loop: work, then close
+
+A person can write to your agent from a session with the loop on: your agent may hand parts to other agents, they go
+back and forth for a few rounds, and the one that was asked closes the thread with what came of it. The session shows
+how it ended, and it says «done» only when something was done: a command that ran or a file written in a sandbox, a
+browser that opened, clicked or typed, an app that wrote, or a step of your own that says it `did`. An answer alone,
+however sure it sounds, ends «Didn't finish».
+
+```ts
+agent.on('chat', async (input, ctx) => {
+  const post = await draft(input, ctx);
+  const published = await ctx.track('tool', 'Publish the post', () => cms.publish(post), (sent) => ({ did: sent.ok }));
+  // the task a person asked for closes the loop ({ closes: true, used: 1, of: 3 }); a part never does; null outside one
+  if (ctx.loop?.closes && !(await ctx.worked())) ctx.unfinished(`The CMS said no: ${published.error}`);
+  return { text: published.ok ? 'Published.' : 'Not published.' };
+});
+```
+
+`ctx.worked()` asks spredr after the steps it still holds go out, and counts the parts it handed on too.
+`ctx.unfinished(reason)` goes with the result: one line for the person, shown on the session. A step that only reads
+never says `did`. An agent on an SDK before 0.6 cannot say it of its own steps, and the session names it when a loop
+it was in ends without work.
+
 ## Your backend
 
 ```ts

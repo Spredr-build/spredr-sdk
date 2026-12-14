@@ -9,13 +9,14 @@
 
 import type { KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { contextFor, PAUSED, type Context, type Delivery, type Reach } from './context.ts';
+import { PAUSED, working, type Context, type Delivery, type Reach } from './context.ts';
 import { ConflictError } from './errors.ts';
 import { client, query, type Client, type ClientOptions } from './http.ts';
 import { validated, type InferInput, type InferOutput, type StandardSchemaV1 } from './schema.ts';
 import { aiVerifier, privateKeyOf, type Incoming } from './sign.ts';
 import { asTask, tagConsole } from './tag.ts';
 import type { Feedback, Json, Kinds, Lesson, Task } from './types.ts';
+import { SDK_VERSION } from './version.ts';
 
 export type { Context, Delivery } from './context.ts';
 
@@ -148,7 +149,7 @@ export class Agent<K extends Kinds = {}> {
     const declared = this.#manifest.tasks ?? kinds.map((kind) => ({ kind }));
     for (let tries = 1; ; tries++) {
       try {
-        await this.#client.call('POST', '/agent/hello', { ...this.#manifest, tasks: declared }, { idempotent: true });
+        await this.#client.call('POST', '/agent/hello', { ...this.#manifest, tasks: declared, sdk: SDK_VERSION }, { idempotent: true });
         return;
       } catch (error) {
         if (tries >= HELLO_TRIES) throw error;
@@ -231,13 +232,15 @@ export class Agent<K extends Kinds = {}> {
     const beatMs = Math.max(5_000, ((this.#manifest.timeoutSeconds ?? 120) * 1000) / 3);
     // the server keeps the process alive while it listens; a beat alone never does (a task past the grace is ai's again)
     const beat = setInterval(() => void this.#client.call('POST', `${path}/progress`, { attempt: task.attempt, data: { alive: true } }).catch(() => undefined), beatMs).unref();
-    let outcome: { result: unknown } | { error: string };
+    let outcome: { result: unknown; unfinished?: string } | { error: string };
     const started = Date.now();
     try {
       // everything the handler does, however deep, knows which task it is working on (tag.ts)
-      const ctx = contextFor(this.#client, delivery, { from: this.#id, key: this.#signingKey }, this.#reach);
+      const { ctx, unfinished } = working(this.#client, delivery, { from: this.#id, key: this.#signingKey }, this.#reach);
       try {
-        outcome = { result: (await asTask(task.id, () => handler(task.input, ctx))) ?? null };
+        const result = (await asTask(task.id, () => handler(task.input, ctx))) ?? null;
+        // why it stopped short, when it said so: the loop it closes shows it
+        outcome = { result, ...(unfinished() ? { unfinished: unfinished() } : {}) };
       } finally {
         // the last pieces of its live text go before its result (or its error, or its question)
         await ctx.flush();

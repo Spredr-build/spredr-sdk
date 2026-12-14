@@ -19,6 +19,11 @@
 //                                                                   // never seen by your code
 //   const page = await web.text();
 //
+// A project box (kind: 'project') has a Chrome too, on its own localhost: the app it runs, seen as a person sees it.
+//
+//   await box.exec('npm run dev > /tmp/dev.log 2>&1 &');
+//   await box.browser().goto('http://localhost:5173');
+//
 // Every call is a step of the task, with what it did: the panel shows it in the sandbox's own page. The same call in a
 // task that runs again (after a question, a retry) gives the same sandbox while it lives: its key is how many came
 // before in this task, unless you name it. Talking to it goes straight to its machine, signed with your agent's key:
@@ -90,7 +95,8 @@ export interface Sandbox {
   /** Waits until it answers. Never needed: the first call waits for it. It throws what the open could not do
    *  (SandboxUnavailable: no hours, too many open, a kind turned off, no room). */
   ready(): Promise<void>;
-  /** Its Chrome: only a Browser sandbox has one. */
+  /** Its Chrome: a Browser sandbox's, or a project box's, which opens the box's own app (`goto('http://localhost:5173')`)
+   *  and starts on its first step. A code box has none. */
   browser(): SandboxBrowser;
   /** Ends it now (otherwise it ends with the task, at its time, or when idle). */
   close(): Promise<void>;
@@ -182,6 +188,9 @@ async function askUntilPlaced(deps: SandboxDeps, options: SandboxOptions, key: s
 
 /** How long one browser step may take in the sandbox (a page that loads slowly, a pointer that glides). */
 const BROWSER_MS = 60_000;
+/** What a browser does that changes something, so its task worked: opening a page, clicking, typing, a key. Reading the
+ *  page and looking at it never do. */
+const BROWSER_DOING = new Set(['goto', 'click', 'type', 'press']);
 
 type BrowserCall = (name: string, asked: Record<string, string>) => Promise<BrowserPage & { text: string }>;
 
@@ -236,14 +245,15 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
     throw new SpredrError(response.status, `The sandbox ${id} said ${String(response.status)}: ${text.slice(0, 300)}`);
   }
 
-  /** Runs one call and says it as a step: what it did there, and how it went. */
-  async function stepped<T>(action: string, name: string, work: () => Promise<T>, ok: (value: T) => boolean = () => true, detail: (value: T) => string = () => ''): Promise<T> {
+  /** Runs one call and says it as a step: what it did there, and how it went. `did`: it changes something there that
+   *  ai cannot tell from its action alone (a browser's click, not its look): its task worked when it went well. */
+  async function stepped<T>(action: string, name: string, work: () => Promise<T>, ok: (value: T) => boolean = () => true, detail: (value: T) => string = () => '', did = false): Promise<T> {
     // an open that failed is said by its own step: the call only throws it
     const { id } = await where;
     const started = Date.now();
     try {
       const value = await work();
-      await deps.report({ kind: 'tool', name: name.slice(0, 200), ms: Date.now() - started, ok: ok(value), detail: detail(value).slice(0, 300), sandbox: { id, action } });
+      await deps.report({ kind: 'tool', name: name.slice(0, 200), ms: Date.now() - started, ok: ok(value), ...(did ? { did: true } : {}), detail: detail(value).slice(0, 300), sandbox: { id, action } });
       return value;
     } catch (error) {
       await deps.report({ kind: 'tool', name: name.slice(0, 200), ms: Date.now() - started, ok: false, detail: (error instanceof Error ? error.message : String(error)).slice(0, 300), sandbox: { id, action } });
@@ -275,13 +285,13 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
       return new TextDecoder().decode(await this.read(path, options));
     },
     browser() {
-      if (kind !== 'browser') throw new SpredrError(400, `The sandbox ${known?.id ?? ''} is a ${kind} sandbox: open one with kind 'browser' to have a browser.`);
+      if (kind !== 'browser' && kind !== 'project') throw new SpredrError(400, `The sandbox ${known?.id ?? ''} is a ${kind} sandbox: open one with kind 'browser' (or 'project', to open its own app) to have a browser.`);
       return browserOf((name, asked) => stepped('browser', name, async () => {
         const answer: unknown = await (await ask('POST', '/browser', JSON.stringify({ ...asked, title: name }), BROWSER_MS + slackMs)).json();
         const field = (key: string): unknown => (typeof answer === 'object' && answer !== null ? Object.entries(answer).find(([one]) => one === key)?.[1] : undefined);
         if (field('ok') !== true) throw new SpredrError(422, String(field('error') ?? 'The browser could not do that.'));
         return { page: String(field('page') ?? ''), title: String(field('pageTitle') ?? ''), step: typeof field('frame') === 'number' ? Number(field('frame')) : null, text: String(field('text') ?? '') };
-      }));
+      }, undefined, undefined, BROWSER_DOING.has(asked.action ?? '')));
     },
     async close() {
       const { id } = await where.catch(() => ({ id: '' }));

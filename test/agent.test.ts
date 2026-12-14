@@ -3,8 +3,10 @@
 
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
-import { Agent, currentTask, type AgentOptions, type Handler } from '../src/index.ts';
+import { Agent, currentTask, type AgentOptions, type Context, type Handler } from '../src/index.ts';
+import { SDK_VERSION } from '../src/version.ts';
 import { agentKeys, deliver, delivery, fakeAi, until, type Route } from './helpers.ts';
 
 async function running(t: TestContext, handlers: Record<string, Handler>, route?: Route, manifest: Partial<AgentOptions> = {}) {
@@ -19,9 +21,11 @@ async function running(t: TestContext, handlers: Record<string, Handler>, route?
 
 const resultOf = (ai: ReturnType<typeof fakeAi>, id = 'tsk_1') => until(() => ai.last(`/agent/tasks/${id}/result`)?.json as { attempt: number; result?: unknown; error?: string } | undefined);
 
-test('it says hello with its manifest and the kinds it handles, the judge apart', async (t) => {
+test('it says hello with its manifest, the kinds it handles (the judge apart) and its SDK\'s version, its package\'s own', async (t) => {
   const { ai } = await running(t, { reply: () => 'ok', grade: () => 'ok' }, undefined, { description: 'Answers the shop', judge: 'grade', sleepAfterMinutes: 15 });
-  assert.deepEqual(ai.last('/agent/hello')?.json, { description: 'Answers the shop', judge: 'grade', sleepAfterMinutes: 15, tasks: [{ kind: 'reply' }] });
+  assert.deepEqual(ai.last('/agent/hello')?.json, { description: 'Answers the shop', judge: 'grade', sleepAfterMinutes: 15, tasks: [{ kind: 'reply' }], sdk: SDK_VERSION });
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  assert.equal(SDK_VERSION, version, 'what ai reads to know the agent reports its work is the version that shipped');
   assert.equal(ai.last('/agent/hello')?.headers['x-spredr-from'], 'ag_test');
 });
 
@@ -271,4 +275,51 @@ test('a task past its plan\'s room for steps goes on, and its logs say so once',
   await give(delivery('reply', {}));
   assert.equal((await resultOf(ai))?.result, 'done', 'the task still finished');
   assert.equal(warned.filter((line) => line.includes('1000 steps its plan keeps')).length, 1, 'said once, not per report');
+});
+
+test('ctx.loop says whether this task closes its conversation\'s loop, and its rounds; outside a loop it is null', async (t) => {
+  const seen: Context['loop'][] = [];
+  const { ai, give } = await running(t, { reply: (_, ctx) => { seen.push(ctx.loop); return 'ok'; } });
+  const talk = (of: number | null) => ({ started: null, said: [], earlier: 0, rounds: { used: 1, of } });
+  const cases: [string, object][] = [['tsk_root', { talk: talk(3) }], ['tsk_part', { talk: talk(3), by: 'agent' }], ['tsk_off', { talk: talk(null) }], ['tsk_none', {}]];
+  for (const [id, task] of cases) {
+    const base = delivery('reply', {}, { id });
+    await give({ ...base, task: { ...base.task, ...task } });
+    await resultOf(ai, id);
+  }
+  assert.deepEqual(seen, [{ closes: true, used: 1, of: 3 }, { closes: false, used: 1, of: 3 }, null, null], 'a part never closes it');
+});
+
+test('ctx.worked() asks ai once the steps it holds went; a step of its own says it did; ctx.unfinished() rides with the result', async (t) => {
+  let arrived = false;
+  const { ai, give } = await running(t, {
+    reply: async (_, ctx) => {
+      await ctx.track('tool', 'npm test', async () => 'green', () => ({ did: true }));
+      // a step with nothing for the next run is held a moment: worked() must send it before it asks
+      await ctx.step({ kind: 'tool', name: 'git push', ms: 3, did: true });
+      const worked = await ctx.worked();
+      ctx.unfinished('   Falta el front: nadie lo armó.   ');
+      return { worked };
+    },
+  }, (request) => {
+    // this fake ai counts the work only once the push arrived
+    if (request.path.endsWith('/steps') && (request.json as { steps: { name: string }[] }).steps.some((step) => step.name === 'git push')) arrived = true;
+    return request.method === 'GET' && request.path === '/agent/tasks/tsk_1' ? { body: { task: { id: 'tsk_1', worked: arrived } } } : undefined;
+  });
+  await give(delivery('reply', {}));
+  assert.deepEqual(await resultOf(ai), { attempt: 1, result: { worked: true }, unfinished: 'Falta el front: nadie lo armó.' });
+  const steps = ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/steps').flatMap((one) => (one.json as { steps: Record<string, unknown>[] }).steps);
+  assert.deepEqual(steps.map((step) => [step.name, step.did]), [['npm test', true], ['git push', true]]);
+});
+
+test('a word on what is missing is one line: cut to 300 characters, taken back with "", never sent with a failure', async (t) => {
+  const { ai, give } = await running(t, {
+    long: (_, ctx) => { ctx.unfinished('x'.repeat(400)); return 'a'; },
+    back: (_, ctx) => { ctx.unfinished('y'); ctx.unfinished(''); return 'b'; },
+    broken: (_, ctx) => { ctx.unfinished('z'); throw new Error('the shop API is down'); },
+  });
+  for (const kind of ['long', 'back', 'broken']) await give(delivery(kind, {}, { id: `tsk_${kind}` }));
+  assert.equal(((await resultOf(ai, 'tsk_long')) as { unfinished?: string }).unfinished, 'x'.repeat(300));
+  assert.deepEqual(await resultOf(ai, 'tsk_back'), { attempt: 1, result: 'b' });
+  assert.deepEqual(await resultOf(ai, 'tsk_broken'), { attempt: 1, error: 'the shop API is down' });
 });

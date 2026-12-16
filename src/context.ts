@@ -12,7 +12,7 @@ import type { Client } from './http.ts';
 import { NotFoundError, PartError, RateLimitError } from './errors.ts';
 import { query } from './http.ts';
 import { needsOf, needsQuestion, PERMISSION_ACTION } from './needs.ts';
-import type { Answer, Block, Fact, Json, ModelAccess, ModelProvider, Need, Precedent, SessionFile, Step, Task } from './types.ts';
+import type { Answer, Block, Fact, Json, ModelAccess, ModelProvider, ModelWire, Need, Precedent, SessionFile, Step, Task } from './types.ts';
 import { usageOf } from './usage.ts';
 
 /** Two JSON values with the same content, whatever the order of their keys. */
@@ -134,11 +134,12 @@ export interface Context {
    *  `usage` reads them. Done once per task: when the task runs again (after a question, a retry) it gives back what
    *  `work` gave the first time, as JSON, without running it. Put side effects here so they never happen twice. */
   track<T>(kind: Step['kind'], name: string, work: () => Promise<T>, usage?: (value: T) => Pick<Step, 'model' | 'tokensIn' | 'tokensOut' | 'cacheReadTokens' | 'cacheWriteTokens' | 'costUsd' | 'detail' | 'did'>): Promise<T>;
-  /** Where this task's calls to a model go, for the provider's own SDK: `new Anthropic(ctx.modelAccess('anthropic'))`,
-   *  `new OpenAI(ctx.modelAccess('openai'))`. Calls made there are this task's: spredr counts them and, when the owner
-   *  keeps what their agents do, keeps them for its tenant, encrypted. Null when this agent has no model through
-   *  spredr (SPREDR_MODEL_URL or SPREDR_MCP_KEY not set). */
-  modelAccess(provider: ModelProvider): ModelAccess | null;
+  /** Where this task's calls to a model go, for the SDK that speaks it: `new Anthropic(ctx.modelAccess('anthropic'))`,
+   *  `new OpenAI(ctx.modelAccess('openai'))`; a Claude deployed on Azure, `new Anthropic(ctx.modelAccess('azure',
+   *  'anthropic'))`. Calls made there are this task's: spredr counts them and, when the owner keeps what their agents
+   *  do, keeps them for its tenant, encrypted. Null when this agent has no model through spredr (SPREDR_MODEL_URL or
+   *  SPREDR_MCP_KEY not set). */
+  modelAccess(provider: ModelProvider, wire?: ModelWire): ModelAccess | null;
   /** A model call, timed and reported with its model and tokens read from the answer (Claude, OpenAI, the AI SDK):
    *  `await ctx.model(() => claude.messages.create({ … }))`. `name` defaults to the model. Done once per task, as track. */
   model<T>(work: () => Promise<T>, name?: string): Promise<T>;
@@ -216,9 +217,10 @@ const STREAM_FLUSH_CHARS = 2_000;
 const STEPS_PER_REPORT = 50;
 const STEPS_FLUSH_MS = 250;
 
-/** Where each provider's SDK expects its base: Anthropic's adds /v1 itself, OpenAI's, xAI's and Azure's (OpenAI's SDK,
- *  its deployment as the model) take it in the base. */
-const MODEL_BASES: { [provider in ModelProvider]: string } = { anthropic: 'anthropic', openai: 'openai/v1', xai: 'xai/v1', azure: 'azure/v1' };
+/** Where a provider's model is reached, for the SDK that speaks its wire: Anthropic's adds /v1 itself, OpenAI's takes it
+ *  in the base. Without a wire, the provider's own: Anthropic's for Anthropic, OpenAI's for the others (Azure's
+ *  deployments of every family but Claude, named as the model). */
+const modelBase = (provider: ModelProvider, wire: ModelWire = provider === 'anthropic' ? 'anthropic' : 'openai'): string => (wire === 'anthropic' ? provider : `${provider}/v1`);
 
 /** What a context reaches besides ai: where its calls to a model go (SPREDR_MODEL_URL), the key it sends there and to
  *  the gateway (SPREDR_MCP_KEY), and the fetch it does it with. */
@@ -380,9 +382,9 @@ export function working(client: Client, delivery: Delivery, signer?: { from: str
     unfinished(reason) {
       unfinished = reason.trim().slice(0, UNFINISHED_MOST);
     },
-    modelAccess(provider) {
-      const base = MODEL_BASES[provider];
-      if (!reach?.modelUrl || !reach.mcpKey || !base) return null;
+    modelAccess(provider, wire) {
+      const base = modelBase(provider, wire);
+      if (!reach?.modelUrl || !reach.mcpKey) return null;
       return { baseURL: `${reach.modelUrl.replace(/\/+$/, '')}/task/${encodeURIComponent(task.id)}/${base}`, apiKey: reach.mcpKey };
     },
     async ask(action, question, extra = {}) {

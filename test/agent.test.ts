@@ -86,14 +86,16 @@ test('ctx carries the task, its lessons, its precedents and whether it is a tria
 
 test('ctx.modelAccess gives each provider\'s SDK its base through spredr, named after the task, and the MCP key; null without them', async (t) => {
   let seen: unknown;
-  const { ai, give } = await running(t, { reply: (_, ctx) => { seen = { anthropic: ctx.modelAccess('anthropic'), openai: ctx.modelAccess('openai'), xai: ctx.modelAccess('xai') }; return 'ok'; } }, undefined, { modelUrl: 'https://api.spredr.cloud/ai/model/', mcpKey: 'mcp_k' });
+  const { ai, give } = await running(t, { reply: (_, ctx) => { seen = { anthropic: ctx.modelAccess('anthropic'), openai: ctx.modelAccess('openai'), xai: ctx.modelAccess('xai'), azure: ctx.modelAccess('azure'), azureClaude: ctx.modelAccess('azure', 'anthropic') }; return 'ok'; } }, undefined, { modelUrl: 'https://api.spredr.cloud/ai/model/', mcpKey: 'mcp_k' });
   await give(delivery('reply', {}, { id: 'tsk_a/b' }));
   await resultOf(ai, 'tsk_a%2Fb');
   assert.deepEqual(seen, {
     anthropic: { baseURL: 'https://api.spredr.cloud/ai/model/task/tsk_a%2Fb/anthropic', apiKey: 'mcp_k' },
     openai: { baseURL: 'https://api.spredr.cloud/ai/model/task/tsk_a%2Fb/openai/v1', apiKey: 'mcp_k' },
     xai: { baseURL: 'https://api.spredr.cloud/ai/model/task/tsk_a%2Fb/xai/v1', apiKey: 'mcp_k' },
-  }, 'one slash between the base and the task, the id encoded');
+    azure: { baseURL: 'https://api.spredr.cloud/ai/model/task/tsk_a%2Fb/azure/v1', apiKey: 'mcp_k' },
+    azureClaude: { baseURL: 'https://api.spredr.cloud/ai/model/task/tsk_a%2Fb/azure', apiKey: 'mcp_k' },
+  }, 'one slash between the base and the task, the id encoded; a Claude deployed on Azure, for Anthropic\'s SDK');
 
   const saved = { url: process.env.SPREDR_MODEL_URL, key: process.env.SPREDR_MCP_KEY };
   delete process.env.SPREDR_MODEL_URL;

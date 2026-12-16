@@ -372,6 +372,10 @@ export interface TenantInfo {
 /** The providers an agent reaches through spredr with its owner's key (Conexiones › Modelos). */
 export type ModelProvider = 'anthropic' | 'openai' | 'xai' | 'azure';
 
+/** How a model is spoken to, so which SDK speaks to it: Anthropic's Messages, or OpenAI's chat completions (OpenAI's,
+ *  xAI's, and on Azure every family but Claude). An Azure deployment of Claude speaks 'anthropic'. */
+export type ModelWire = 'anthropic' | 'openai';
+
 /** Where a task's calls to a model go (ctx.modelAccess): the provider's own SDK takes both as they are. */
 export interface ModelAccess {
   /** The provider's address through spredr, named after the task: what Anthropic's SDK, or OpenAI's and xAI's (their

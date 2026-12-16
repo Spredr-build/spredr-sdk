@@ -15,8 +15,9 @@
 //   await web.goto('file:///work/portal.html');
 //   await web.type({ selector: '#email' }, 'laura@example.com');
 //   await web.click('Entrar');                                      // by the words it shows, or { selector }
-//   await web.type({ selector: '#password' }, secret('acme'));       // a site password saved in spredr: typed for you,
-//                                                                   // never seen by your code
+//   await web.type({ selector: '#user' }, username('acme.com'));     // saved in spredr for that site, with its
+//   await web.type({ selector: '#password' }, secret('acme.com'));   // password: typed for you, never seen by your code,
+//                                                                   // and only into that site's pages
 //   const page = await web.text();
 //
 // A project box (kind: 'project') has a Chrome too, on its own localhost: the app it runs, seen as a person sees it.
@@ -30,7 +31,7 @@
 // nobody but your agent can use it.
 
 import type { KeyObject } from 'node:crypto';
-import { SpredrError } from './errors.ts';
+import { NotFoundError, SpredrError } from './errors.ts';
 import type { Client } from './http.ts';
 import { signedHeaders } from './sign.ts';
 import type { Step } from './types.ts';
@@ -63,10 +64,12 @@ export type BrowserTarget = string | { selector: string } | { label: string };
 export interface BrowserPage { page: string; title: string; step: number | null }
 export type BrowserKey = 'Enter' | 'Tab' | 'Escape' | 'Backspace' | 'ArrowDown' | 'ArrowUp';
 
-/** A site password saved in spredr (the agent's Sandbox settings), by its name. The browser types it; it never reaches
- *  your code, and spredr wipes it from anything the browser says back. Only into a page of a site on its list. */
-export interface SavedSecret { readonly secret: string }
-export const secret = (name: string): SavedSecret => ({ secret: name });
+/** A site's password saved in spredr (the agent's Sandbox settings, on that site of its list), or the username saved
+ *  with it. The browser types it only into a page of that site; it never reaches your code, and spredr wipes both from
+ *  anything the browser says back. */
+export type SavedSecret = { readonly secret: string } | { readonly username: string };
+export const secret = (site: string): SavedSecret => ({ secret: site });
+export const username = (site: string): SavedSecret => ({ username: site });
 
 /** A Browser sandbox's Chrome. Each call is a step of the task (named by `title`, or by what it did) and a picture in
  *  the sandbox's recording; one that cannot be done (nothing matches what to click) throws, its step marked failed. */
@@ -210,14 +213,26 @@ function browserOf(call: BrowserCall): SandboxBrowser {
     goto: (url, options = {}) => page(options.title ?? `Opens ${url}`, { action: 'goto', url }),
     click: (target, options = {}) => page(options.title ?? `Clicks «${targetOf(target).said}»`, { action: 'click', ...pick(target) }),
     type: (target, text, options = {}) => {
-      const what: Record<string, string> = typeof text === 'string' ? { text } : { secret: text.secret };
-      const name = options.title ?? (typeof text === 'string' ? (target ? `Types in «${targetOf(target).said}»` : 'Types') : `Types the saved password «${text.secret}»`);
+      const what: Record<string, string> = typeof text === 'string' ? { text } : 'secret' in text ? { secret: text.secret } : { username: text.username };
+      const name = options.title ?? (typeof text === 'string' ? (target ? `Types in «${targetOf(target).said}»` : 'Types') : 'secret' in text ? `Types the saved password of ${text.secret}` : `Types the saved username of ${text.username}`);
       return page(name, { action: 'type', ...what, ...(target ? pick(target) : {}) });
     },
     press: (key, options = {}) => page(options.title ?? `Presses ${key}`, { action: 'press', key }),
     text: async (selector, options = {}) => (await call(options.title ?? 'Reads the page', { action: 'text', ...(selector ? { selector } : {}) })).text,
     look: (title) => page(title ?? 'Looks at the page', { action: 'look' }),
   };
+}
+
+/** The sandbox's own refusal, as it words every one ({ error }), or null when something else answered for it: the
+ *  machine's «No service answers» once it is gone, or a proxy's page while it does not answer. */
+function ownRefusal(text: string): string | null {
+  try {
+    const read: unknown = JSON.parse(text);
+    if (typeof read !== 'object' || read === null || !('error' in read)) return null;
+    return typeof read.error === 'string' ? read.error : null;
+  } catch {
+    return null;
+  }
 }
 
 function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind): Sandbox {
@@ -241,8 +256,12 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
     }
     if (response.ok) return response;
     const text = await response.text().catch(() => '');
-    if (response.status === 404 || response.status === 502 || response.status === 503) throw new SandboxStopped(response.status, `The sandbox ${id} is gone: open another.`);
-    throw new SpredrError(response.status, `The sandbox ${id} said ${String(response.status)}: ${text.slice(0, 300)}`);
+    // gone only when something else answers for it: a refusal of its own (a file it does not have, a door it has not)
+    // says it is there (15 Dec 2026: a file not found read as «gone: open another», and the agent left a box that was fine)
+    const own = ownRefusal(text);
+    if (own === null && (response.status === 404 || response.status === 502 || response.status === 503)) throw new SandboxStopped(response.status, `The sandbox ${id} is gone: open another.`);
+    if (own !== null && response.status === 404) throw new NotFoundError(404, `The sandbox ${id} said: ${own.slice(0, 300)}`);
+    throw new SpredrError(response.status, `The sandbox ${id} said ${String(response.status)}: ${(own ?? text).slice(0, 300)}`);
   }
 
   /** Runs one call and says it as a step: what it did there, and how it went. `did`: it changes something there that

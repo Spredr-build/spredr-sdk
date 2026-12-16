@@ -215,14 +215,14 @@ test('peers: the agents it may ask, read once per run; an ai from before peers h
   }, (request) => {
     if (request.path.startsWith('/agent/peers?task=')) {
       reads += 1;
-      return { body: { peers: [{ name: 'cobra', description: 'Cobra con Stripe.', tasks: [{ kind: 'link', description: 'Crea un link de pago' }], when: 'cuando necesite cobrar', asks: false, shadow: false }] } };
+      return { body: { peers: [{ name: 'cobra', description: 'Cobra con Stripe.', tasks: [{ kind: 'link', description: 'Crea un link de pago' }] }] } };
     }
     return undefined;
   });
   await give(delivery('ticket', {}));
   await resultOf(ai);
   assert.equal(reads, 1);
-  assert.deepEqual(seen[0], [{ name: 'cobra', description: 'Cobra con Stripe.', tasks: [{ kind: 'link', description: 'Crea un link de pago' }], when: 'cuando necesite cobrar', asks: false, shadow: false }]);
+  assert.deepEqual(seen[0], [{ name: 'cobra', description: 'Cobra con Stripe.', tasks: [{ kind: 'link', description: 'Crea un link de pago' }] }]);
 
   const old = await running(t, { ticket: async (_, ctx) => ctx.peers() }, (request) => (request.path.startsWith('/agent/peers') ? { status: 404, body: { error: 'Not found' } } : undefined));
   await old.give(delivery('ticket', {}));

@@ -133,6 +133,42 @@ test('ask goes on at once when the action is free, and when the task comes back 
   assert.equal(ai.last('/agent/tasks/tsk_2/pause'), undefined, 'coming back with the answer asks nothing new');
 });
 
+test('need asks for its whole list as one pause: a site as its host, the same need once, its question from the list', async (t) => {
+  const { ai, give } = await running(t, {
+    build: async (_, ctx) => ({ answer: await ctx.need([
+      { kind: 'site', target: 'https://PokeAPI.co/api/v2/pokemon', why: ' to read the pokémon ' },
+      { kind: 'site', target: 'pokeapi.co' },
+      { kind: 'repo', target: 'karttofer/tienda' },
+      { kind: 'variable', target: 'DATABASE_URL' },
+    ]) }),
+  }, (request) => (request.path.endsWith('/pause') ? { body: { pause: { status: 'answered', answer: { yes: true, note: 'all set' } } } } : undefined));
+  await give(delivery('build', {}));
+  assert.deepEqual((await resultOf(ai)).result, { answer: { yes: true, note: 'all set' } });
+  assert.deepEqual(ai.last('/agent/tasks/tsk_1/pause')?.json, {
+    attempt: 1, action: 'permission', question: 'Needs 3 permissions',
+    data: { needs: [{ kind: 'site', target: 'pokeapi.co', why: 'to read the pokémon' }, { kind: 'repo', target: 'karttofer/tienda' }, { kind: 'variable', target: 'DATABASE_URL' }] },
+  });
+});
+
+test('need refuses what ai would: an unknown kind, a wildcard site, a vague variable, an empty list, more than ten', async (t) => {
+  const asked = [
+    [{ kind: 'everything', target: 'all' }],
+    [{ kind: 'site', target: '*.example.com' }],
+    [{ kind: 'variable', target: 'database url' }],
+    [],
+    Array.from({ length: 11 }, (_, index) => ({ kind: 'variable', target: `VAR_${String(index)}` })),
+  ];
+  let current: Parameters<Context['need']>[0] = [];
+  const { ai, give } = await running(t, { build: async (_, ctx) => ctx.need(current) });
+  for (const [index, needs] of asked.entries()) {
+    const id = `tsk_${String(index + 1)}`;
+    current = needs as Parameters<Context['need']>[0];
+    await give(delivery('build', {}, { id }));
+    assert.match((await resultOf(ai, id)).error ?? '', /kind of need|not a site|not a variable|at least one|at most 10/, `case ${String(index + 1)} is refused`);
+    assert.equal(ai.last(`/agent/tasks/${id}/pause`), undefined, `case ${String(index + 1)} asks nothing`);
+  }
+});
+
 test('track times a step and reports it, with what usage reads; a failed step is reported and thrown', async (t) => {
   const { ai, give } = await running(t, {
     reply: async (_, ctx) => {

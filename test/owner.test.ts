@@ -17,7 +17,7 @@ test('each owner call goes to its path with its method and body, carrying the to
     ['info', (_, shop) => shop.info(), 'GET', '/agents/shop', undefined],
     ['summary', (_, shop) => shop.summary(6), 'GET', '/agents/shop/summary?hours=6', undefined],
     ['threads', (_, shop) => shop.threads(10), 'GET', '/agents/shop/threads?limit=10', undefined],
-    ['setLimits', (_, shop) => shop.setLimits({ autoPerDay: 200, spendPerDayUsd: null }), 'PUT', '/agents/shop/limits', { autoPerDay: 200, spendPerDayUsd: null }],
+    ['setLimits', (_, shop) => shop.setLimits({ spendPerDayUsd: 15, sleepAfterMinutes: null }), 'PUT', '/agents/shop/limits', { spendPerDayUsd: 15, sleepAfterMinutes: null }],
     ['setTraces', (_, shop) => shop.setTraces({ endpoint: 'https://otel.example.com/v1/traces', withContent: true }), 'PUT', '/agents/shop/traces', { endpoint: 'https://otel.example.com/v1/traces', withContent: true }],
     ['traces', (_, shop) => shop.traces(), 'GET', '/agents/shop/traces', undefined],
     ['stopTraces', (_, shop) => shop.stopTraces(), 'DELETE', '/agents/shop/traces', undefined],

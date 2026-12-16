@@ -11,7 +11,8 @@ import { openSandbox, type Sandbox, type SandboxOptions } from './sandbox.ts';
 import type { Client } from './http.ts';
 import { NotFoundError, PartError, RateLimitError } from './errors.ts';
 import { query } from './http.ts';
-import type { Answer, Block, Fact, Json, ModelAccess, ModelProvider, Precedent, SessionFile, Step, Task } from './types.ts';
+import { needsOf, needsQuestion, PERMISSION_ACTION } from './needs.ts';
+import type { Answer, Block, Fact, Json, ModelAccess, ModelProvider, Need, Precedent, SessionFile, Step, Task } from './types.ts';
 import { usageOf } from './usage.ts';
 
 /** Two JSON values with the same content, whatever the order of their keys. */
@@ -112,6 +113,10 @@ export interface Context {
   /** Asks before an action and returns the answer; the first time the task stops here and comes back with it. Asked
    *  again when the task runs again, it gives back the same answer without asking. */
   ask(action: string, question: string, extra?: { options?: string[]; data?: Json }): Promise<Answer>;
+  /** Asks a person for everything this task is missing, as one list (sites, apps, repositories, agents, variables):
+   *  the task stops here, its panel shows the list with a button per row, and once a person gave all of it the task
+   *  comes back with a yes (a no when they said no). Each need is checked as ai checks it: a wrong one throws. */
+  need(needs: Need[], why?: string): Promise<Answer>;
   progress(data: Json): Promise<void>;
   /** Shows a block in the task's page in spredr's panel: an answer with its sources, findings, an image with what was
    *  read in it, a batch of images, a record, a table or a voice recording (Block). Shown in the order sent, kept with
@@ -146,9 +151,8 @@ export interface Context {
    *  again, the same call gives back the same part (its key is the agent, the kind and how many such parts came
    *  before; pass `key` to name it yourself). Several at once: `await Promise.all([ctx.delegate(…), ctx.delegate(…)])`. */
   delegate<T = Json>(agent: string, kind: string, input?: Json, options?: { title?: string; key?: string }): Promise<T>;
-  /** The agents this one may ask, as its owner connected them: what each does, the tasks it may be asked for, and
-   *  its owner's words for when (what a model reads to decide). `shadow`: a rehearsal its owner watches, never an answer
-   *  for this task; `asks`: its owner says yes to each part. Read once per run. */
+  /** The agents this one may ask, as its owner connected them: what each does and the tasks it may be asked for (what
+   *  a model reads to decide). Read once per run. */
   peers(): Promise<Peer[]>;
   /** Its session's files (the thread's, for its tenant): whatever its caller left for it to read, without their bytes. */
   files: SessionFile[];
@@ -202,7 +206,7 @@ const partKey = (text: string): string => text.replace(/[^A-Za-z0-9._:-]+/g, '-'
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 interface Part { id: string; agent: string; kind: string; status: string; result: Json; error: string }
 /** Another agent this one may ask (ctx.peers). */
-export interface Peer { name: string; description: string; tasks: { kind: string; description: string }[]; when: string; asks: boolean; shadow: boolean }
+export interface Peer { name: string; description: string; tasks: { kind: string; description: string }[] }
 
 /** How long live text gathers before it is sent, and how much makes it go at once. */
 const STREAM_FLUSH_MS = 150;
@@ -400,6 +404,11 @@ export function working(client: Client, delivery: Delivery, signer?: { from: str
       const { pause } = await call<{ pause: { status: string; answer: Answer | null } }>('POST', `${path}/pause`, { attempt: task.attempt, action, question, ...extra });
       if (pause.status === 'answered' && pause.answer) return pause.answer;
       throw PAUSED;
+    },
+    async need(needs, why) {
+      const asked = needsOf(needs);
+      const data: Json = { needs: asked.map((one): Json => (one.why ? { kind: one.kind, target: one.target, why: one.why } : { kind: one.kind, target: one.target })) };
+      return ctx.ask(PERMISSION_ACTION, needsQuestion(asked, why), { data });
     },
     stream(text) {
       if (!text) return;

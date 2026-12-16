@@ -11,7 +11,7 @@
     { "on": "agent", "call": "threads", "args": [10], "expect": ["GET", "/agents/shop/threads?limit=10", null] },
     { "on": "agent", "call": "tenants", "args": [], "options": { "days": 7, "limit": 5 }, "expect": ["GET", "/agents/shop/tenants?days=7&limit=5", null] },
     { "on": "agent", "call": "setTenantLimits", "args": [], "options": { "spendPerDayUsd": 3, "facts": 300 }, "expect": ["PUT", "/agents/shop/tenants/*/limits", { "spendPerDayUsd": 3, "facts": 300 }] },
-    { "on": "agent", "call": "setLimits", "args": [], "options": { "autoPerDay": 200, "spendPerDayUsd": null }, "expect": ["PUT", "/agents/shop/limits", { "autoPerDay": 200, "spendPerDayUsd": null }] },
+    { "on": "agent", "call": "setLimits", "args": [], "options": { "spendPerDayUsd": 15, "sleepAfterMinutes": null }, "expect": ["PUT", "/agents/shop/limits", { "spendPerDayUsd": 15, "sleepAfterMinutes": null }] },
     { "on": "agent", "call": "exportCount", "args": [], "options": { "since": "2026-11-01T00:00:00.000Z", "status": ["done", "failed"] }, "expect": ["GET", "/agents/shop/export/count?since=2026-11-01T00%3A00%3A00.000Z&status=done%2Cfailed", null] },
     { "on": "agent", "call": "setTraces", "args": [], "options": { "endpoint": "https://otel.example.com/v1/traces", "withContent": true }, "expect": ["PUT", "/agents/shop/traces", { "endpoint": "https://otel.example.com/v1/traces", "withContent": true }] },
     { "on": "agent", "call": "traces", "args": [], "expect": ["GET", "/agents/shop/traces", null] },

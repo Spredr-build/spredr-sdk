@@ -68,7 +68,7 @@ variables once, to keep with its secrets. The [Quick start](#quick-start) takes 
   step it already took gives back what it gave: the model is not paid twice, a customer is not charged twice. No
   «write it to run twice» rule.
 - **It asks before it acts.** A risky action waits for a person; approved often enough, it is offered to run alone,
-  and an undo takes that back. `autoPerDay` and `spendPerDayUsd` keep a mistake small.
+  and an undo takes that back. Deleting always asks. `spendPerDayUsd` keeps a mistake small.
 - **It remembers, and it learns.** Memory by customer (and forgetting one on request); your corrections become
   lessons, tried on past tasks before they go live.
 - **One agent, thousands of users at once.** Each task says whom it works for (a person, an account, a team, a
@@ -268,6 +268,7 @@ The options, besides the manifest (`description`, `tasks`, `actions`, `tools`, `
 | | |
 |---|---|
 | `ctx.ask(action, question)` | Asks a person first, and stops the task until someone answers. An action marked `neverAuto` asks every time. |
+| `ctx.need(needs, why?)` | Asks a person for everything the task is missing, as one list, and stops the task until they gave it: `ctx.need([{ kind: 'site', target: 'pokeapi.co' }, { kind: 'variable', target: 'DATABASE_URL' }])`. Kinds: `site` (a host its sandbox may reach), `app` (an app to connect, such as `github`), `repo` (`owner/name`, shared through its GitHub), `agent` (another of your agents it may ask), `variable` (of its project sandbox; only the person types the value). Up to 10 at once. The panel shows the list with a button per row, in the session and in what needs you; once everything is given the task comes back with a yes. It always waits for a person: it is never answered on its own. |
 | `ctx.files`, `ctx.file(name)` | The files its session holds (what the backend left with `attach`), and one of them as its bytes and type. spredr only delivers them: how your code reads a CSV, a JSON or a PDF is yours. |
 | `ctx.memory` | `remember(scope, text)`, `recall({ scope, q })`, `forget(id)`. A scope is whatever groups facts, such as `customer:ana`. `remember` gives back `null` when the fact was not kept (the agent's memory is full, or its tenant's share): the task goes on, and why is in its logs. |
 | `ctx.lessons` | The lessons you approved. Put them in your prompt. |
@@ -369,16 +370,16 @@ there with «Allow». A model is reached with the agent's own key added on the w
 `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` point at it, and the key never enters the sandbox.
 
 A `browser` sandbox drives its own Chrome. The person in the panel watches it live, and every step is kept as a
-picture with where the pointer was. A site password saved in spredr is typed by the browser and never reaches your
-code:
+picture with where the pointer was. A site's password saved in spredr (on that site, in the agent's Sandbox settings)
+is typed by the browser only into that site's pages, and never reaches your code:
 
 ```ts
-import { secret } from '@spredr/sdk';
+import { secret, username } from '@spredr/sdk';
 
 const web = (await ctx.sandbox({ kind: 'browser', purpose: 'Download the invoices' })).browser();
 await web.goto('https://portal.acme.com/login');
-await web.type({ selector: '#user' }, 'billing@acme.com');
-await web.type({ selector: '#password' }, secret('acme'));    // saved in the agent's Sandbox settings
+await web.type({ selector: '#user' }, username('portal.acme.com'));
+await web.type({ selector: '#password' }, secret('portal.acme.com'));
 await web.click('Sign in');                                    // by the words it shows, or { selector }
 const total = await web.text('#total');
 ```
@@ -525,7 +526,7 @@ await shop.hook('orders', 'new-order');
 // ask before refunds
 await shop.setFreedom('refund', 'ask');
 // at most 200 actions alone and 15 USD a day
-await shop.setLimits({ autoPerDay: 200, spendPerDayUsd: 15 });
+await shop.setLimits({ spendPerDayUsd: 15 });
 
 // its last day: tasks, failures, times, tokens, cost
 await shop.summary();
@@ -546,8 +547,8 @@ await shop.setLimits({ data: { keep: 'rules', auto: true, rules: [{ path: 'input
 await spredr.inbox();
 ```
 
-**Limits keep a mistake small.** `autoPerDay` caps the actions it takes alone in a day; past it, it asks again.
-`spendPerDayUsd` caps what its model calls cost in a day, read from the steps it reports; past it, new tasks are
+**Limits keep a mistake small.** Each action asks until you let that one run alone (`setFreedom`), and deleting
+always asks. `spendPerDayUsd` caps what its model calls cost in a day, read from the steps it reports; past it, new tasks are
 refused until tomorrow.
 
 **Data rules decide what you see, not what the agent gets.** With `data` in `setLimits`, every view of yours (a task,

@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
-import { SpredrError } from '../src/errors.ts';
-import { openSandbox, SandboxStopped, SandboxUnavailable, secret, type SandboxDeps } from '../src/sandbox.ts';
+import { NotFoundError, SpredrError } from '../src/errors.ts';
+import { openSandbox, SandboxStopped, SandboxUnavailable, secret, username, type SandboxDeps } from '../src/sandbox.ts';
 import type { Step } from '../src/types.ts';
 
 const ID = 'sbx_aaaaaaaaaaaaaaaaaaaa';
@@ -124,6 +124,18 @@ test('a sandbox gone (its time ran out, stopped) comes as SandboxStopped, and is
   assert.equal(steps.at(-1)?.ok, false);
 });
 
+test('a refusal of the sandbox\'s own (a file it does not have) is not «gone»: it is there and says why', async () => {
+  const { deps, steps } = world({ boxAnswers: () => Response.json({ error: 'no file at src/game.mjs' }, { status: 404 }) });
+  const box = await openSandbox(deps, { kind: 'code' }, '1');
+  const refused = await box.readText('src/game.mjs').then(() => null, (error: unknown) => error);
+  assert.ok(refused instanceof NotFoundError && !(refused instanceof SandboxStopped), 'a file not found, never a sandbox gone');
+  assert.match(String(refused), /said: no file at src\/game\.mjs/);
+  assert.equal(steps.at(-1)?.ok, false);
+  // a proxy's page while it does not answer is still gone
+  const down = world({ boxAnswers: () => new Response('<html>502 Bad Gateway</html>', { status: 502 }) });
+  await assert.rejects((await openSandbox(down.deps, { kind: 'code' }, '1')).exec('ls'), SandboxStopped);
+});
+
 test('closing it goes through ai; one already gone closes quietly', async () => {
   const { deps, asked } = world();
   const box = await openSandbox(deps, { kind: 'code' }, '1');
@@ -165,12 +177,16 @@ test('a Browser sandbox\'s Chrome: each action a signed step named by what it di
   assert.throws(() => code.browser(), /open one with kind 'browser'/);
 });
 
-test('secret(): the browser is told which saved password to type, never the password, and the step says so', async () => {
+test('secret() and username(): the browser is told which site\'s saved login to type, never the login, and the step says so', async () => {
   const said: unknown[] = [];
   const { deps, steps } = world({ boxAnswers: () => new Response(JSON.stringify({ ok: true, page: 'https://portal.acme.test/login', pageTitle: 'Acme', frame: 1, name: 'Contraseña', text: '', error: '' })) });
   deps.fetch = ((inner) => async (input, init) => { if (String(input).endsWith('/browser')) said.push(JSON.parse(String(init?.body))); return inner(input, init); })(deps.fetch ?? fetch);
   const box = await openSandbox(deps, { kind: 'browser' }, '1');
-  await box.browser().type({ selector: '#password' }, secret('acme'));
-  assert.deepEqual(said, [{ action: 'type', secret: 'acme', selector: '#password', title: 'Types the saved password «acme»' }]);
-  assert.equal(steps.at(-1)?.name, 'Types the saved password «acme»');
+  await box.browser().type({ selector: '#user' }, username('portal.acme.test'));
+  await box.browser().type({ selector: '#password' }, secret('portal.acme.test'));
+  assert.deepEqual(said, [
+    { action: 'type', username: 'portal.acme.test', selector: '#user', title: 'Types the saved username of portal.acme.test' },
+    { action: 'type', secret: 'portal.acme.test', selector: '#password', title: 'Types the saved password of portal.acme.test' },
+  ]);
+  assert.equal(steps.at(-1)?.name, 'Types the saved password of portal.acme.test');
 });

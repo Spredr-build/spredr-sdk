@@ -70,6 +70,22 @@ export interface Answer {
   note?: string;
 }
 
+/** What an agent can ask a person to give it in spredr's panel (ctx.need):
+ *  - site: a host its sandbox may reach (`pokeapi.co`)
+ *  - app: an app of spredr's catalog to connect (`github`)
+ *  - repo: a repository its GitHub connection shares with it (`owner/name`)
+ *  - agent: another agent of its owner it may ask (`researcher`)
+ *  - variable: a variable of its project sandbox (`DATABASE_URL`), whose value only the person types */
+export type NeedKind = 'site' | 'app' | 'repo' | 'agent' | 'variable';
+
+export interface Need {
+  kind: NeedKind;
+  /** The one thing: a host, an app, owner/name, an agent's name, a variable's name. A site may come as a URL. */
+  target: string;
+  /** Why the task needs it, in a few words for the person (at most 120 characters). */
+  why?: string;
+}
+
 export interface Fact {
   id: string;
   tenant: string;
@@ -249,8 +265,6 @@ export interface Thread {
 }
 
 export interface Limits {
-  /** Actions it may take alone in a day; past it, its free actions ask again. null: no limit. */
-  autoPerDay?: number | null;
   /** What its model calls may cost in a day (from the steps it reports); past it, new tasks are refused until tomorrow. null: no limit. */
   spendPerDayUsd?: number | null;
   /** Quiet minutes before it sleeps, over what it declares: 0 never, 5 to 1440; null leaves it to the agent. */

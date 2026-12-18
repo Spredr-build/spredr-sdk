@@ -64,6 +64,7 @@ test('it opens through ai with the task\'s key for it, then signs every request 
   assert.ok(signedOver(sent, `/${ID}/exec`), 'signed over its id and the door');
   assert.equal(sent.headers['x-spredr-from'], 'ag_support');
   assert.equal(sent.headers['x-spredr-attempt'], '2', 'the attempt it comes from');
+  assert.equal(sent.headers['x-spredr-task'], 'task_1', 'and its task: a session\'s box hears only the task that holds it now');
   assert.deepEqual(JSON.parse(sent.body), { command: 'npm test', cwd: 'app', timeoutSeconds: 60 });
 });
 

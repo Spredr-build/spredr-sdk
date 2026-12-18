@@ -137,6 +137,8 @@ const OPEN_WAIT_MS = 8 * 60_000;
 /** Between two asks that came back at once, so a quick answer never turns into a tight loop. */
 const OPEN_PAUSE_MS = 2_000;
 const DEFAULT_EXEC_S = 60;
+/** The task's id, from its path (/agent/tasks/<id>): a session's box hears only the task that holds it now. */
+const taskOf = (taskPath: string): string => decodeURIComponent(taskPath.split('/').pop() ?? '');
 
 const isOpened = (value: unknown): value is Opened =>
   typeof value === 'object' && value !== null && 'sandbox' in value && typeof value.sandbox === 'object' && value.sandbox !== null && 'id' in value.sandbox && typeof value.sandbox.id === 'string';
@@ -247,7 +249,7 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
     const { id, url } = await where;
     const base = url.replace(/\/+$/, '');
     const path = `${new URL(base).pathname}${rest}`;
-    const headers = { ...signedHeaders(deps.signer.from, deps.signer.key, method, path, body), 'x-spredr-attempt': String(deps.attempt), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) };
+    const headers = { ...signedHeaders(deps.signer.from, deps.signer.key, method, path, body), 'x-spredr-attempt': String(deps.attempt), 'x-spredr-task': taskOf(deps.taskPath), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) };
     let response: Response;
     try {
       response = await fetcher(`${base}${rest}`, { method, headers, ...(method === 'GET' ? {} : { body: typeof body === 'string' ? body : new Uint8Array(body) }), signal: AbortSignal.timeout(timeoutMs) });

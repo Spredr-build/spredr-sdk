@@ -144,6 +144,17 @@ test('closing it goes through ai; one already gone closes quietly', async () => 
   assert.deepEqual(asked.at(-1), { method: 'DELETE', path: `/agent/tasks/task_1/sandboxes/${ID}`, body: undefined });
 });
 
+test('a look hands back what the page shows as a picture for a model; a sandbox that does not send one says null', async () => {
+  let sends = true;
+  const { deps } = world({ boxAnswers: (path) => (path.endsWith('/browser')
+    ? new Response(JSON.stringify({ ok: true, page: 'https://spredr.cloud/', pageTitle: 'spredr', frame: 7, name: '', text: '', error: '', ...(sends ? { picture: '/9j/4AAQ' } : {}) }))
+    : new Response('{}')) });
+  const web = (await openSandbox(deps, { kind: 'project' }, '1')).browser();
+  assert.deepEqual(await web.look(), { page: 'https://spredr.cloud/', title: 'spredr', step: 7, image: { mediaType: 'image/jpeg', data: '/9j/4AAQ' } });
+  sends = false;
+  assert.equal((await web.look()).image, null);
+});
+
 test('a Browser sandbox\'s Chrome: each action a signed step named by what it did, one that changes the page says it did, and one that cannot be done throws', async () => {
   const said: unknown[] = [];
   const { deps, steps } = world({ boxAnswers: (path) => {

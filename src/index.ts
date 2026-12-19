@@ -20,4 +20,4 @@ export { NEEDS_MOST, PERMISSION_ACTION } from './needs.ts';
 export { currentTask } from './tag.ts';
 export { Tasks, Tenant } from './tasks.ts';
 export type * from './types.ts';
-export { secret, username, SandboxStopped, SandboxUnavailable, type SavedSecret, type BrowserKey, type BrowserPage, type BrowserTarget, type ExecResult, type Sandbox, type SandboxBrowser, type SandboxKind, type SandboxOptions } from './sandbox.ts';
+export { secret, username, SandboxStopped, SandboxUnavailable, type SavedSecret, type BrowserKey, type BrowserLook, type BrowserPage, type BrowserTarget, type ExecResult, type Sandbox, type SandboxBrowser, type SandboxKind, type SandboxOptions } from './sandbox.ts';

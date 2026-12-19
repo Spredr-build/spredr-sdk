@@ -62,6 +62,9 @@ export interface ExecResult { exitCode: number; stdout: string; stderr: string; 
 export type BrowserTarget = string | { selector: string } | { label: string };
 /** Where the browser is after a step, and the step's number in the recording. */
 export interface BrowserPage { page: string; title: string; step: number | null }
+/** A look: where the browser is, and what it shows as a picture to hand a model (a JPEG, base64); null from a sandbox
+ *  that does not send it yet. */
+export interface BrowserLook extends BrowserPage { image: { mediaType: 'image/jpeg'; data: string } | null }
 export type BrowserKey = 'Enter' | 'Tab' | 'Escape' | 'Backspace' | 'ArrowDown' | 'ArrowUp';
 
 /** A site's password saved in spredr (the agent's Sandbox settings, on that site of its list), or the username saved
@@ -81,8 +84,8 @@ export interface SandboxBrowser {
   press(key: BrowserKey, options?: { title?: string }): Promise<BrowserPage>;
   /** The page's text, or one part of it (a CSS selector). */
   text(selector?: string, options?: { title?: string }): Promise<string>;
-  /** A picture of the page as it is, kept as a step. */
-  look(title?: string): Promise<BrowserPage>;
+  /** A picture of the page as it is, kept as a step, and back to you to see it: what it looks like, not only its text. */
+  look(title?: string): Promise<BrowserLook>;
 }
 
 export interface Sandbox {
@@ -197,7 +200,7 @@ const BROWSER_MS = 60_000;
  *  page and looking at it never do. */
 const BROWSER_DOING = new Set(['goto', 'click', 'type', 'press']);
 
-type BrowserCall = (name: string, asked: Record<string, string>) => Promise<BrowserPage & { text: string }>;
+type BrowserCall = (name: string, asked: Record<string, string>) => Promise<BrowserPage & { text: string; picture: string }>;
 
 const targetOf = (target: BrowserTarget): { selector?: string; label?: string; said: string } =>
   typeof target === 'string' ? { label: target, said: target } : 'selector' in target ? { selector: target.selector, said: target.selector } : { label: target.label, said: target.label };
@@ -221,7 +224,10 @@ function browserOf(call: BrowserCall): SandboxBrowser {
     },
     press: (key, options = {}) => page(options.title ?? `Presses ${key}`, { action: 'press', key }),
     text: async (selector, options = {}) => (await call(options.title ?? 'Reads the page', { action: 'text', ...(selector ? { selector } : {}) })).text,
-    look: (title) => page(title ?? 'Looks at the page', { action: 'look' }),
+    look: async (title) => {
+      const { page: at, title: pageTitle, step, picture } = await call(title ?? 'Looks at the page', { action: 'look' });
+      return { page: at, title: pageTitle, step, image: picture ? { mediaType: 'image/jpeg', data: picture } : null };
+    },
   };
 }
 
@@ -311,7 +317,7 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
         const answer: unknown = await (await ask('POST', '/browser', JSON.stringify({ ...asked, title: name }), BROWSER_MS + slackMs)).json();
         const field = (key: string): unknown => (typeof answer === 'object' && answer !== null ? Object.entries(answer).find(([one]) => one === key)?.[1] : undefined);
         if (field('ok') !== true) throw new SpredrError(422, String(field('error') ?? 'The browser could not do that.'));
-        return { page: String(field('page') ?? ''), title: String(field('pageTitle') ?? ''), step: typeof field('frame') === 'number' ? Number(field('frame')) : null, text: String(field('text') ?? '') };
+        return { page: String(field('page') ?? ''), title: String(field('pageTitle') ?? ''), step: typeof field('frame') === 'number' ? Number(field('frame')) : null, text: String(field('text') ?? ''), picture: typeof field('picture') === 'string' ? String(field('picture')) : '' };
       }, undefined, undefined, BROWSER_DOING.has(asked.action ?? '')));
     },
     async close() {

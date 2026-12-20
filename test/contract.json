@@ -10,7 +10,7 @@
     { "on": "agent", "call": "summary", "args": [6], "expect": ["GET", "/agents/shop/summary?hours=6", null] },
     { "on": "agent", "call": "threads", "args": [10], "expect": ["GET", "/agents/shop/threads?limit=10", null] },
     { "on": "agent", "call": "tenants", "args": [], "options": { "days": 7, "limit": 5 }, "expect": ["GET", "/agents/shop/tenants?days=7&limit=5", null] },
-    { "on": "agent", "call": "setTenantLimits", "args": [], "options": { "spendPerDayUsd": 3, "facts": 300 }, "expect": ["PUT", "/agents/shop/tenants/*/limits", { "spendPerDayUsd": 3, "facts": 300 }] },
+    { "on": "agent", "call": "setTenantLimits", "args": [], "options": { "spendPerDayUsd": 3, "autoPerDay": 300 }, "expect": ["PUT", "/agents/shop/tenants/*/limits", { "spendPerDayUsd": 3, "autoPerDay": 300 }] },
     { "on": "agent", "call": "setLimits", "args": [], "options": { "spendPerDayUsd": 15, "sleepAfterMinutes": null }, "expect": ["PUT", "/agents/shop/limits", { "spendPerDayUsd": 15, "sleepAfterMinutes": null }] },
     { "on": "agent", "call": "exportCount", "args": [], "options": { "since": "2026-11-01T00:00:00.000Z", "status": ["done", "failed"] }, "expect": ["GET", "/agents/shop/export/count?since=2026-11-01T00%3A00%3A00.000Z&status=done%2Cfailed", null] },
     { "on": "agent", "call": "setTraces", "args": [], "options": { "endpoint": "https://otel.example.com/v1/traces", "withContent": true }, "expect": ["PUT", "/agents/shop/traces", { "endpoint": "https://otel.example.com/v1/traces", "withContent": true }] },
@@ -25,10 +25,7 @@
     { "on": "agent", "call": "hook", "args": ["github-push", "scan"], "expect": ["POST", "/agents/shop/hooks", { "name": "github-push", "kind": "scan" }] },
     { "on": "agent", "call": "storedFiles", "args": [], "options": { "limit": 20 }, "expect": ["GET", "/agents/shop/stored-files?limit=20", null] },
     { "on": "agent", "call": "deleteFile", "args": ["fl_1"], "expect": ["DELETE", "/agents/shop/stored-files/fl_1", null] },
-    { "on": "agent", "call": "memoryUse", "args": [], "expect": ["GET", "/agents/shop/memory/use", null] },
-    { "on": "agent", "call": "memory", "args": [], "options": { "scope": "customer:ana", "q": "talla", "limit": 5, "tenant": "cafe-aroma" }, "expect": ["GET", "/agents/shop/memory?scope=customer%3Aana&q=talla&limit=5&tenant=cafe-aroma", null] },
-    { "on": "agent", "call": "editFact", "args": ["fc_1", "Usa talla M", { "size": "M" }], "expect": ["PATCH", "/agents/shop/memory/fc_1", { "text": "Usa talla M", "data": { "size": "M" } }] },
-    { "on": "agent", "call": "forget", "args": ["customer:ana", "cafe-aroma"], "expect": ["POST", "/agents/shop/memory/forget", { "scope": "customer:ana", "tenant": "cafe-aroma" }] },
+    { "on": "agent", "call": "space", "args": [], "expect": ["GET", "/agents/shop/space", null] },
     { "on": "agent", "call": "freedom", "args": [], "expect": ["GET", "/agents/shop/freedom", null] },
     { "on": "agent", "call": "setFreedom", "args": ["refund", "ask"], "expect": ["PUT", "/agents/shop/freedom/refund", { "level": "ask" }] },
     { "on": "agent", "call": "lessons", "args": [], "expect": ["GET", "/agents/shop/lessons", null] },
@@ -51,7 +48,7 @@
     { "on": "tasks", "call": "detach", "args": ["wa:57300", "precios.csv"], "expect": ["DELETE", "/agents/shop/files?thread=wa%3A57300&file=precios.csv", null] },
 
     { "on": "tenant", "call": "usage", "args": [], "expect": ["GET", "/agents/shop/tenants/user_42", null] },
-    { "on": "tenant", "call": "setLimits", "args": [], "options": { "tasksPerDay": 50 }, "expect": ["PUT", "/agents/shop/tenants/user_42/limits", { "tasksPerDay": 50 }] },
+    { "on": "tenant", "call": "setLimits", "args": [], "options": { "autoPerDay": 50 }, "expect": ["PUT", "/agents/shop/tenants/user_42/limits", { "autoPerDay": 50 }] },
     { "on": "tenant", "call": "forget", "args": [], "expect": ["DELETE", "/agents/shop/tenants/user_42", null] },
     { "on": "tenant", "call": "freedom", "args": [], "expect": ["GET", "/agents/shop/freedom?tenant=user_42", null] },
     { "on": "tenant", "call": "setFreedom", "args": ["discount", "auto"], "expect": ["PUT", "/agents/shop/freedom/discount", { "level": "auto", "tenant": "user_42" }] },
@@ -61,5 +58,5 @@
     { "on": "tenant", "call": "pauses", "args": [], "expect": ["GET", "/agents/shop/pauses?tenant=user_42", null] },
     { "on": "tenant", "call": "ask", "args": ["reply", { "text": "hola" }], "expect": ["POST", "/agents/shop/tasks", { "kind": "reply", "input": { "text": "hola" }, "tenant": "user_42" }] }
   ],
-  "reply": { "agents": [], "agent": {}, "redeploy": {}, "summary": {}, "threads": [], "tenants": [], "caps": {}, "traces": null, "caller": {}, "callers": [], "schedule": {}, "hook": {}, "url": "", "files": [], "file": {}, "facts": [], "fact": {}, "forgotten": 0, "freedom": [], "lessons": [], "lesson": {}, "versions": [], "version": {}, "use": {}, "count": { "tasks": 0 }, "task": { "id": "tsk_1", "status": "done" }, "tasks": [], "events": [], "steps": [], "pauses": [], "pause": {}, "feedback": {}, "tenant": {} }
+  "reply": { "agents": [], "agent": {}, "redeploy": {}, "summary": {}, "threads": [], "tenants": [], "caps": {}, "traces": null, "caller": {}, "callers": [], "schedule": {}, "hook": {}, "url": "", "files": [], "file": {}, "space": {}, "forgotten": 0, "freedom": [], "lessons": [], "lesson": {}, "versions": [], "version": {}, "count": { "tasks": 0 }, "task": { "id": "tsk_1", "status": "done" }, "tasks": [], "events": [], "steps": [], "pauses": [], "pause": {}, "feedback": {}, "tenant": {} }
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Spredr, type OwnedAgent } from '../src/index.ts';
 import { BASE, fakeAi } from './helpers.ts';
 
-const ANY = { agents: [], agent: {}, summary: {}, threads: [], traces: null, caller: {}, callers: [], schedule: {}, hook: {}, facts: [], fact: {}, forgotten: 0, freedom: [], lessons: [], lesson: {}, versions: [], version: {} };
+const ANY = { agents: [], agent: {}, summary: {}, threads: [], traces: null, caller: {}, callers: [], schedule: {}, hook: {}, space: {}, freedom: [], lessons: [], lesson: {}, versions: [], version: {} };
 
 test('each owner call goes to its path with its method and body, carrying the token', async () => {
   const since = new Date('2026-11-01T00:00:00Z');
@@ -28,9 +28,7 @@ test('each owner call goes to its path with its method and body, carrying the to
     ['removeCaller', (_, shop) => shop.removeCaller('cl_1'), 'DELETE', '/agents/shop/callers/cl_1', undefined],
     ['schedule', (_, shop) => shop.schedule('morning', 'digest', '0 8 * * *', { tz: 'America/Bogota' }), 'POST', '/agents/shop/schedules', { name: 'morning', kind: 'digest', cron: '0 8 * * *', tz: 'America/Bogota' }],
     ['hook', (_, shop) => shop.hook('orders', 'new-order'), 'POST', '/agents/shop/hooks', { name: 'orders', kind: 'new-order' }],
-    ['memory', (_, shop) => shop.memory({ scope: 'customer:ana', limit: 3 }), 'GET', '/agents/shop/memory?scope=customer%3Aana&limit=3', undefined],
-    ['editFact', (_, shop) => shop.editFact('ft_1', 'likes mornings'), 'PATCH', '/agents/shop/memory/ft_1', { text: 'likes mornings' }],
-    ['forget', (_, shop) => shop.forget('customer:ana'), 'POST', '/agents/shop/memory/forget', { scope: 'customer:ana' }],
+    ['space', (_, shop) => shop.space(), 'GET', '/agents/shop/space', undefined],
     ['freedom', (_, shop) => shop.freedom(), 'GET', '/agents/shop/freedom', undefined],
     ['setFreedom', (_, shop) => shop.setFreedom('refund money', 'ask'), 'PUT', '/agents/shop/freedom/refund%20money', { level: 'ask' }],
     ['lessons', (_, shop) => shop.lessons(), 'GET', '/agents/shop/lessons', undefined],
@@ -45,7 +43,6 @@ test('each owner call goes to its path with its method and body, carrying the to
     ['setLimits data', (_, shop) => shop.setLimits({ data: { keep: 'rules', auto: true, rules: [{ path: 'input.customer', action: 'hide' }] } }), 'PUT', '/agents/shop/limits', { data: { keep: 'rules', auto: true, rules: [{ path: 'input.customer', action: 'hide' }] } }],
     // attack: an id stays in its own segment, never steering the owner's token to another route
     ['removeCaller ../', (_, shop) => shop.removeCaller('../rotate?'), 'DELETE', '/agents/shop/callers/..%2Frotate%3F', undefined],
-    ['editFact ../', (_, shop) => shop.editFact('../../x?', 'y'), 'PATCH', '/agents/shop/memory/..%2F..%2Fx%3F', { text: 'y' }],
     ['decide ../', (_, shop) => shop.decide('../x?', 'accept'), 'POST', '/agents/shop/lessons/..%2Fx%3F', { decision: 'accept' }],
   ];
   for (const [what, call, method, path, body] of cases) {

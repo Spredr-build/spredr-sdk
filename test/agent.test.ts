@@ -211,7 +211,7 @@ test('memory, progress, steps and later tasks go to ai, signed by the agent', as
       await ctx.show({ type: 'record', title: 'Pedido 1042', record: { order: 1042, paid: true } });
       await ctx.step({ kind: 'other', name: 'note', ms: 1 });
       await ctx.memory.remember('customer:ana', 'Asked about Sunday', { key: 'last' });
-      const facts = await ctx.memory.recall({ scope: 'customer:ana', q: 'sunday' });
+      const facts = await ctx.memory.recall({ scope: 'customer:ana', limit: 5 });
       await ctx.memory.forget('ft_9');
       // attack: an id the model was talked into never turns into another tenant's query
       await ctx.memory.forget('ft_9?tenant=shop_a&');
@@ -232,7 +232,7 @@ test('memory, progress, steps and later tasks go to ai, signed by the agent', as
     ['POST', '/agent/tasks/tsk_1/progress', { attempt: 1, data: { show: { key: 'show.1', type: 'record', title: 'Pedido 1042', record: { order: 1042, paid: true } } } }],
     // every memory call names its task: ai takes the tenant from it
     ['PUT', '/agent/memory', { task: 'tsk_1', scope: 'customer:ana', text: 'Asked about Sunday', key: 'last' }],
-    ['GET', '/agent/memory?scope=customer%3Aana&q=sunday&task=tsk_1', undefined],
+    ['GET', '/agent/memory?scope=customer%3Aana&limit=5&task=tsk_1', undefined],
     ['DELETE', '/agent/memory/ft_9?task=tsk_1', undefined],
     ['DELETE', '/agent/memory/ft_9%3Ftenant%3Dshop_a%26?task=tsk_1', undefined],
     ['POST', '/agent/tasks', { kind: 'follow-up', input: { customer: 'ana' }, at: '2026-12-01T09:00:00.000Z', key: 'ana-follow' }],

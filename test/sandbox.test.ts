@@ -137,6 +137,20 @@ test('a refusal of the sandbox\'s own (a file it does not have) is not «gone»:
   await assert.rejects((await openSandbox(down.deps, { kind: 'code' }, '1')).exec('ls'), SandboxStopped);
 });
 
+test('the proxy giving up on a slow sandbox (524) says so in words: it is there, and what it ran may still run', async () => {
+  const cloudflare = '<!DOCTYPE html>\n<html><head><title>spredr.cloud | 524: A timeout occurred</title></head><body>…</body></html>';
+  const slow = world({ boxAnswers: () => new Response(cloudflare, { status: 524 }) });
+  const failed = await (await openSandbox(slow.deps, { kind: 'project' }, '1')).exec('npm run dev').then(() => null, (error: unknown) => error);
+  assert.ok(failed instanceof SpredrError && !(failed instanceof SandboxStopped), 'slow, never gone');
+  assert.match(String(failed), /took longer than its front door waits \(100 s\)/);
+  assert.doesNotMatch(String(failed), /DOCTYPE|<html/);
+  assert.equal(slow.steps.at(-1)?.ok, false);
+  // another proxy page is said by its title, never its HTML
+  const other = world({ boxAnswers: () => new Response(cloudflare.replace(/524: A timeout occurred/, '520: Web server is returning an unknown error'), { status: 520 }) });
+  const said = await (await openSandbox(other.deps, { kind: 'code' }, '1')).exec('ls').then(() => null, (error: unknown) => error);
+  assert.match(String(said), /said 520: spredr\.cloud \| 520: Web server is returning an unknown error$/);
+});
+
 test('closing it goes through ai; one already gone closes quietly', async () => {
   const { deps, asked } = world();
   const box = await openSandbox(deps, { kind: 'code' }, '1');

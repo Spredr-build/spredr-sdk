@@ -17,7 +17,7 @@ test('a tenant session sends each call as that tenant\'s, to the path ai expects
     ['list', (shop) => shop.list({ status: 'failed' }), 'GET', '/agents/storio/tasks?status=failed&tenant=shop_1', undefined],
     ['pauses', (shop) => shop.pauses(), 'GET', '/agents/storio/pauses?tenant=shop_1', undefined],
     ['usage', (shop) => shop.usage(), 'GET', '/agents/storio/tenants/shop_1', undefined],
-    ['setLimits', (shop) => shop.setLimits({ spendPerDayUsd: 0.5, facts: null }), 'PUT', '/agents/storio/tenants/shop_1/limits', { spendPerDayUsd: 0.5, facts: null }],
+    ['setLimits', (shop) => shop.setLimits({ spendPerDayUsd: 0.5, autoPerDay: null }), 'PUT', '/agents/storio/tenants/shop_1/limits', { spendPerDayUsd: 0.5, autoPerDay: null }],
     ['forget', (shop) => shop.forget(), 'DELETE', '/agents/storio/tenants/shop_1', undefined],
     ['freedom', (shop) => shop.freedom(), 'GET', '/agents/storio/freedom?tenant=shop_1', undefined],
     ['setFreedom', (shop) => shop.setFreedom('discount', 'auto'), 'PUT', '/agents/storio/freedom/discount', { level: 'auto', tenant: 'shop_1' }],
@@ -52,14 +52,10 @@ test('the owner reaches a tenant the same way, lists them with what each used, a
   await shop.tenants({ days: 7, limit: 20 });
   await shop.setTenantLimits({ spendPerDayUsd: 1 });
   await shop.for('shop_1').usage();
-  await shop.forget('customer:ana', 'shop_1');
-  await shop.memory({ tenant: 'shop_1' });
   assert.deepEqual(ai.seen.map((one) => [one.method, one.path, one.json]), [
     ['GET', '/agents/storio/tenants?days=7&limit=20', undefined],
     ['PUT', '/agents/storio/tenants/*/limits', { spendPerDayUsd: 1 }],
     ['GET', '/agents/storio/tenants/shop_1', undefined],
-    ['POST', '/agents/storio/memory/forget', { scope: 'customer:ana', tenant: 'shop_1' }],
-    ['GET', '/agents/storio/memory?tenant=shop_1', undefined],
   ]);
   assert.ok(ai.seen.every((one) => one.headers.authorization === 'Bearer spr_owner'));
 });

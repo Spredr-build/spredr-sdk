@@ -99,7 +99,7 @@ export interface Sandbox {
   read(path: string, options?: { title?: string }): Promise<Uint8Array>;
   readText(path: string, options?: { title?: string }): Promise<string>;
   /** Waits until it answers. Never needed: the first call waits for it. It throws what the open could not do
-   *  (SandboxUnavailable: no hours, too many open, a kind turned off, no room). */
+   *  (SandboxUnavailable: its sandbox time spent, too many open, a kind turned off, no room). */
   ready(): Promise<void>;
   /** Its Chrome: a Browser sandbox's, or a project box's, which opens the box's own app (`goto('http://localhost:5173')`)
    *  and starts on its first step. A code box has none. */
@@ -108,9 +108,10 @@ export interface Sandbox {
   close(): Promise<void>;
 }
 
-/** It could not be opened: no hours left (X05), as many open as the plan allows (X07), a kind that is off (X08), no
- *  room right now (X06, try again in a moment), or no machine of spredr's took it in time (X09: on spredr's side, never
- *  the task's; its message says what it waited on). `code` says which. */
+/** It could not be opened: today's or this month's sandbox time is spent, or the account is closed for the reason
+ *  its message gives (X05), as many open as the plan allows (X07), a kind that is off (X08), no room right now (X06, try
+ *  again in a moment), or no machine of spredr's took it in time (X09: on spredr's side, never the task's; its message
+ *  says what it waited on). `code` says which. */
 export class SandboxUnavailable extends SpredrError {}
 /** It is gone: its time ran out, it sat idle, its owner stopped it, or its machine went away. Open another. */
 export class SandboxStopped extends SpredrError {}
@@ -150,7 +151,7 @@ const isOpened = (value: unknown): value is Opened =>
 const OPEN_STEP = 'Opens a computer';
 
 /** Opens (or finds again) a sandbox for the task, and gives it back at once: spredr starts it while your agent goes on
- *  (thinking, calling its model), and its first call waits for it. What the open could not do (no hours, too many open)
+ *  (thinking, calling its model), and its first call waits for it. What the open could not do (its time spent, too many open)
  *  comes out of that first call, or of `ready()`. The opening is a step of its own: how long the computer took. */
 export function openSandbox(deps: SandboxDeps, options: SandboxOptions, key: string): Sandbox {
   const asked = Date.now();
@@ -158,7 +159,7 @@ export function openSandbox(deps: SandboxDeps, options: SandboxOptions, key: str
     await deps.report({ kind: 'tool', name: OPEN_STEP, ms: Date.now() - asked, ok: true, detail: `${options.kind}${options.size ? `, ${options.size}` : ''}`, sandbox: { id: box.id, action: 'open' } });
     return box;
   }, async (error: unknown) => {
-    // it could not open: a failed step that says why (no hours, too many open), before the call that needed it throws
+    // it could not open: a failed step that says why (its time spent, too many open), before the call that needed it throws
     await deps.report({ kind: 'tool', name: OPEN_STEP, ms: Date.now() - asked, ok: false, detail: (error instanceof Error ? error.message : String(error)).slice(0, 300) });
     throw error;
   });
@@ -231,6 +232,19 @@ function browserOf(call: BrowserCall): SandboxBrowser {
   };
 }
 
+/** What the proxy in front of the sandbox (Cloudflare) answers when the sandbox took longer than it waits: the sandbox is
+ *  there, and what it ran may still be running (19 Dec 2026: a dev server not seen for 150 s came back as the proxy's
+ *  whole HTML page, and its task ended on it). */
+const PROXY_GAVE_UP = 524;
+/** How long that proxy waits for the sandbox to answer. */
+const PROXY_WAITS_S = 100;
+const PAGE_TITLE = /<title>([^<]*)<\/title>/i;
+
+/** What a page that is not the sandbox's says, in a line: its title, not its HTML. */
+function proxyWords(text: string): string {
+  return PAGE_TITLE.exec(text)?.[1]?.trim() || text;
+}
+
 /** The sandbox's own refusal, as it words every one ({ error }), or null when something else answered for it: the
  *  machine's «No service answers» once it is gone, or a proxy's page while it does not answer. */
 function ownRefusal(text: string): string | null {
@@ -269,7 +283,8 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
     const own = ownRefusal(text);
     if (own === null && (response.status === 404 || response.status === 502 || response.status === 503)) throw new SandboxStopped(response.status, `The sandbox ${id} is gone: open another.`);
     if (own !== null && response.status === 404) throw new NotFoundError(404, `The sandbox ${id} said: ${own.slice(0, 300)}`);
-    throw new SpredrError(response.status, `The sandbox ${id} said ${String(response.status)}: ${(own ?? text).slice(0, 300)}`);
+    if (own === null && response.status === PROXY_GAVE_UP) throw new SpredrError(response.status, `The sandbox ${id} took longer than its front door waits (${String(PROXY_WAITS_S)} s): what it ran may still be running there. Start something that long in the background and check on it.`);
+    throw new SpredrError(response.status, `The sandbox ${id} said ${String(response.status)}: ${(own ?? proxyWords(text)).slice(0, 300)}`);
   }
 
   /** Runs one call and says it as a step: what it did there, and how it went. `did`: it changes something there that

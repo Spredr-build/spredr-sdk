@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>AI agents that work for you, built from your own repo.</b><br>
-  They take tasks, ask before they act, remember your customers, learn from your corrections, and sleep when idle.
+  They take tasks, ask before they act, learn from your corrections, and sleep when idle.
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ key. spredr runs it like any other backend and adds what an agent needs to be tr
 - it hands the agent **tasks**, with every user taking turns so a busy one never holds the others back, and keeps a
   journal so a task that comes back never does a step twice;
 - it **holds a risky action** (a refund, an email, a booking) until a person says yes;
-- it keeps a **memory per customer**, and turns your corrections into lessons;
+- it keeps **notes per customer**, by key, and turns your corrections into lessons;
 - it shows **every step**, with its tokens and cost.
 
 The same package is used from three places: inside the agent (`Agent`), in your backend to give it tasks (`Caller`),
@@ -69,10 +69,9 @@ variables once, to keep with its secrets. The [Quick start](#quick-start) takes 
   «write it to run twice» rule.
 - **It asks before it acts.** A risky action waits for a person; approved often enough, it is offered to run alone,
   and an undo takes that back. Deleting always asks. `spendPerDayUsd` keeps a mistake small.
-- **It remembers, and it learns.** Memory by customer (and forgetting one on request); your corrections become
-  lessons, tried on past tasks before they go live.
+- **It learns.** Your corrections become lessons, tried on past tasks before they go live.
 - **One agent, thousands of users at once.** Each task says whom it works for (a person, an account, a team, a
-  business), and spredr keeps each one apart: its turn in the line, its memory, what it lets the agent do alone, its
+  business), and spredr keeps each one apart: its turn in the line, its notes, what it lets the agent do alone, its
   own rules and its caps. One busy user never holds the others back; measured with 301 of them and 1,900 tasks at once.
 - **Any model, your key.** Claude, OpenAI, Gemini or a model of your own, called by your code with your key: spredr
   never sits between your agent and its model. `ctx.model()` reads the tokens of Claude, OpenAI and the AI SDK.
@@ -92,12 +91,12 @@ three parties around it talk to each other.
 
 | You are | You use | You can |
 |---|---|---|
-| **The agent** | `Agent` | take tasks, ask a person before a risky action, remember, learn, report each step |
+| **The agent** | `Agent` | take tasks, ask a person before a risky action, keep notes by key, learn, report each step |
 | **Your backend** | `Caller` | give the agent tasks, follow them, answer its questions, receive callbacks |
-| **You** | `Spredr` | register agents, link backends, schedule work, read memory, approve lessons, set limits |
+| **You** | `Spredr` | register agents, link backends, schedule work, approve lessons, set limits |
 
 <p align="center">
-  <img src="https://spredr.cloud/branding/sdk/flow.webp" width="760" alt="Your backend (Caller) sends a task to spredr (ai), which hands it to your agent (Agent); the result comes back the same way. You (Spredr, with your token) answer questions and manage memory, lessons and limits. Every request is signed with ed25519, with no shared secrets.">
+  <img src="https://spredr.cloud/branding/sdk/flow.webp" width="760" alt="Your backend (Caller) sends a task to spredr (ai), which hands it to your agent (Agent); the result comes back the same way. You (Spredr, with your token) answer questions and manage lessons and limits. Every request is signed with ed25519, with no shared secrets.">
 </p>
 
 **Requirements.** Node 22.12 or newer, and nothing else: the SDK has no dependencies. It is written in TypeScript and
@@ -226,14 +225,12 @@ new Agent({
   concurrency: 4,
 })
   .on('reply', async ({ customer, text, wantsRefund }: { customer: string; text: string; wantsRefund?: boolean }, ctx) => {
-    const known = await ctx.memory.recall({ scope: `customer:${customer}` });
     if (wantsRefund) {
       const answer = await ctx.ask('refund', `Refund ${customer}?`);
       if (!answer.yes) return { reply: 'We cannot refund this one.' };
     }
-    await ctx.memory.remember(`customer:${customer}`, `Asked: ${text}`, { key: 'last' });
     // think(): your model call
-    return { reply: await think(text, known, ctx.lessons) };
+    return { reply: await think(text, ctx.lessons) };
   })
   .listen();
 ```
@@ -270,7 +267,7 @@ The options, besides the manifest (`description`, `tasks`, `actions`, `tools`, `
 | `ctx.ask(action, question)` | Asks a person first, and stops the task until someone answers. An action marked `neverAuto` asks every time. |
 | `ctx.need(needs, why?)` | Asks a person for everything the task is missing, as one list, and stops the task until they gave it: `ctx.need([{ kind: 'site', target: 'pokeapi.co' }, { kind: 'variable', target: 'DATABASE_URL' }])`. Kinds: `site` (a host its sandbox may reach), `app` (an app to connect, such as `github`), `repo` (`owner/name`, shared through its GitHub), `agent` (another of your agents it may ask), `variable` (of its project sandbox; only the person types the value). Up to 10 at once. The panel shows the list with a button per row, in the session and in what needs you; once everything is given the task comes back with a yes. It always waits for a person: it is never answered on its own. |
 | `ctx.files`, `ctx.file(name)` | The files its session holds (what the backend left with `attach`), and one of them as its bytes and type. spredr only delivers them: how your code reads a CSV, a JSON or a PDF is yours. |
-| `ctx.memory` | `remember(scope, text)`, `recall({ scope, q })`, `forget(id)`. A scope is whatever groups facts, such as `customer:ana`. `remember` gives back `null` when the fact was not kept (the agent's memory is full, or its tenant's share): the task goes on, and why is in its logs. |
+| `ctx.memory` | The agent's notes, by key: `remember(scope, text, { key })`, `recall({ scope, limit })` (newest first), `forget(id)`. A scope is whatever groups them, such as `customer:ana`; a key names the note in it, and a second `remember` with the same key replaces it. A `remember` with no key is never kept: it gives back `null`, the task goes on, and why is in its logs. Notes take none of the agent's space. What an agent learns from its work is not kept here. |
 | `ctx.lessons` | The lessons you approved. Put them in your prompt. |
 | `ctx.precedents` | Tasks a person judged, as files (`{ path, text }`): what came in, what the agent did, what was right. Search them for the ones like this task (with Rein, say) rather than putting them all in the prompt: each holds for cases like it, not as a rule. |
 | `ctx.trial` | `true` when an old task is replayed to test new lessons: **do nothing real**, just answer. |
@@ -384,8 +381,8 @@ await web.click('Sign in');                                    // by the words i
 const total = await web.text('#total');
 ```
 
-A sandbox that cannot open throws `SandboxUnavailable` with its code (no hours left, as many open as the plan
-allows, a kind that is off, or no room right now: try again in a moment) from its first call, or from
+A sandbox that cannot open throws `SandboxUnavailable` with its code (today's or this month's sandbox time spent, as
+many open as the plan allows, a kind that is off, or no room right now: try again in a moment) from its first call, or from
 `await box.ready()` if you want to know before; one that is gone throws `SandboxStopped`. When none of spredr's
 machines took it in time, the code is `X09` and the message says what it waited on (a machine starting, and the step
 it reached): that is on spredr's side, never your task's, so tell the person in plain words and offer to go on without
@@ -487,18 +484,18 @@ const user = agent.for('user_42');
 const { reply } = await user.result('reply', { text: 'remind me to call mom on Friday' }, { thread: 'chat_9' });
 ```
 
-spredr keeps each tenant apart, with nothing for your agent to remember:
+spredr keeps each tenant apart, with nothing for your code to keep track of:
 
 | | |
 |---|---|
 | **Its turn** | The line goes in turns between tenants: one with a thousand tasks waiting never holds the others back. |
-| **Its memory** | `ctx.memory` in a task reaches that tenant's facts alone, whatever the model is talked into. All tenants share the agent's room; `setLimits({ facts })` caps one's share. |
+| **Its notes** | `ctx.memory` in a task reaches that tenant's notes alone, whatever the model is talked into. |
 | **Its freedom** | `user.setFreedom('send_email', 'auto')` lets the agent act alone for this tenant, never for another. |
 | **Its rules** | `user.teach('Call me Ana, never by my surname')` reaches this tenant's tasks from that moment on, and no other's. |
 | **Its caps** | `user.setLimits({ spendPerDayUsd: 0.5, autoPerDay: 20 })`: past them it waits for tomorrow, and the rest go on. |
 | **Its questions** | `user.pauses()`, and every `task.paused` callback names the tenant, so it reaches the right person. |
 | **What it used** | `user.usage()`: tasks, cost and tokens, today and this month, to bill or limit each one for what it used. |
-| **Forgetting it** | `user.forget()` erases its tasks, memory, questions, freedom, rules and caps. The others stay. |
+| **Forgetting it** | `user.forget()` erases its tasks, notes, questions, freedom, rules and caps. The others stay. |
 
 In the agent, `ctx.tenant` says whom the task works for. With your token, `spredr.agent('assistant').tenants()` lists
 them with what each used, and `setTenantLimits()` caps every tenant without caps of its own. A task with no tenant is
@@ -530,10 +527,8 @@ await shop.setLimits({ spendPerDayUsd: 15 });
 
 // its last day: tasks, failures, times, tokens, cost
 await shop.summary();
-// what it remembers of one customer
-await shop.memory({ scope: 'customer:ana' });
-// a customer who asks to be forgotten
-await shop.forget('customer:ana');
+// how much of its space its files and data take
+await shop.space();
 // proposed and live lessons; decide(id, 'accept') to approve one
 await shop.lessons();
 // every task with its steps; or only some: since, until, status and kind
@@ -609,8 +604,7 @@ spredr writes the agent's into its variables when you register it; a backend's c
 
 ## Plans
 
-Your plan sets how many agents run: Starter up to 6 and Pro up to 10. The plan also sets the tasks a
-month, how much each agent remembers and how long finished tasks are kept. Exporting and traces are always included.
+Your plan sets how many agents run, the tasks a month, how much space each agent has for its files and data, and how long finished tasks are kept. Exporting and traces are always included.
 
 **Long tasks.** A task keeps up to its plan's steps and notes (1,000 today). Past it the task keeps working and
 finishes as always: the steps after are not kept, its history in the panel marks where it reached the limit, and the

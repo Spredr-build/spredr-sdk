@@ -1,8 +1,8 @@
 // What a handler gets besides its input: the task, its lessons, and the way to ask, remember, report steps and schedule
 // more work. Every call goes to ai signed as the agent, under the task's attempt.
 //
-// A task works for one tenant (ctx.tenant: a user, an account, a team, a business; "" when no one in particular). Its memory calls name the
-// task, and ai takes the tenant from it: whatever the model is talked into, a task reaches its own tenant's memory and
+// A task works for one tenant (ctx.tenant: a user, an account, a team, a business; "" when no one in particular). Its notes calls name the
+// task, and ai takes the tenant from it: whatever the model is talked into, a task reaches its own tenant's notes and
 // no other's. A task it schedules (ctx.later) is for the same tenant and thread.
 
 import type { KeyObject } from 'node:crypto';
@@ -87,7 +87,7 @@ export interface Delivery {
 
 export interface Context {
   task: Delivery['task'];
-  /** Whom it works for in this task (a user, an account, a team, a business): its memory, freedom, lessons and caps are that tenant's.
+  /** Whom it works for in this task (a user, an account, a team, a business): its notes, freedom, lessons and caps are that tenant's.
    *  "" when the asker named no one. */
   tenant: string;
   /** The conversation it belongs to (a customer, a ticket), when the asker named one. */
@@ -163,12 +163,15 @@ export interface Context {
    *  a machine of its own, closed with the task. Asked again when the task runs again, it gives the same one while it
    *  lives (its key is how many came before in this task, unless `key` names it). */
   sandbox(options: SandboxOptions): Promise<Sandbox>;
-  /** This tenant's memory (this task's): the agent's room is shared by all its tenants, each fact is one tenant's. */
+  /** The agent's notes for this tenant (this task's), each under its own key: remember with a key keeps it, or replaces
+   *  the one that key held. They take none of its space and are never forgotten by themselves. What it learns of people
+   *  over time will come from Rein, not from here. */
   memory: {
-    /** Done once per task, as track. The fact kept, or null when it was not (its room is full, or its tenant's share):
-     *  the task goes on either way, and why is printed in its logs. */
+    /** Done once per task, as track. The note kept, or null when it was not: one with no `extra.key` is never kept. The
+     *  task goes on either way, and why is printed in its logs. */
     remember(scope: string, text: string, extra?: { key?: string; data?: Json }): Promise<Fact | null>;
-    recall(options: { scope?: string; q?: string; limit?: number }): Promise<Fact[]>;
+    /** Its notes, newest first: those of one scope, or all of them (50 unless `limit`, 200 at most). */
+    recall(options: { scope?: string; limit?: number }): Promise<Fact[]>;
     forget(id: string): Promise<void>;
   };
 }
@@ -507,9 +510,9 @@ export function working(client: Client, delivery: Delivery, signer?: { from: str
     },
     memory: {
       remember: (scope, text, extra = {}) => once('memory', `remember:${scope}`, 'remember', async () => {
-        // without a key each one is a new fact: sent twice it would be two
+        // with a key, sending it twice keeps one note; without one it is not kept at all
         const answer = await call<{ kept: boolean; fact: Fact | null; why?: string }>('PUT', '/agent/memory', { task: task.id, scope, text, ...extra }, { idempotent: Boolean(extra.key) });
-        if (!answer.kept) console.warn(`memory: ${answer.why ?? 'this fact was not kept'}`);
+        if (!answer.kept) console.warn(`memory: ${answer.why ?? 'this note was not kept'}`);
         return answer.fact;
       }, () => ({})),
       async recall(options) {

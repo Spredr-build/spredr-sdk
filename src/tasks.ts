@@ -21,7 +21,7 @@ export class Tasks<K extends Kinds = AnyKinds> {
   }
 
   /** The same agent, working for one tenant: `caller.for('user_42').result('reply', …)`. One agent serves any number
-   *  of tenants at once, each with its own memory, questions, freedom, lessons and caps. */
+   *  of tenants at once, each with its own notes, questions, freedom, lessons and caps. */
   for(tenant: string): Tenant<K> {
     return new Tenant<K>(this.#client, this.#agent, tenant);
   }
@@ -171,7 +171,7 @@ export class Tenant<K extends Kinds = AnyKinds> extends Tasks<K> {
     this.#path = `/agents/${encodeURIComponent(agent)}/tenants/${encodeURIComponent(tenant)}`;
   }
 
-  /** What it used today and this month, its caps, the facts it holds and its open questions. */
+  /** What it used today and this month, its caps and its open questions. */
   async usage(): Promise<TenantInfo> {
     return (await this.base.client.call<{ tenant: TenantInfo }>('GET', this.#path)).tenant;
   }
@@ -181,7 +181,7 @@ export class Tenant<K extends Kinds = AnyKinds> extends Tasks<K> {
     return (await this.base.client.call<{ caps: Required<TenantLimits> }>('PUT', `${this.#path}/limits`, limits)).caps;
   }
 
-  /** Forgets this tenant whole: its tasks, memory, questions, freedom, lessons and caps. The others stay. */
+  /** Forgets this tenant whole: its tasks, its agent's notes on it, questions, freedom, lessons and caps. The others stay. */
   async forget(): Promise<{ tasks: number; facts: number }> {
     return (await this.base.client.call<{ forgotten: { tasks: number; facts: number } }>('DELETE', this.#path)).forgotten;
   }

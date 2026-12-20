@@ -1,5 +1,5 @@
 // @spredr/sdk: agents on spredr from three sides.
-//   Spredr  an owner, with their token: agents, callers, schedules, hooks, memory, freedom, lessons
+//   Spredr  an owner, with their token: agents, callers, schedules, hooks, space, freedom, lessons
 //   Caller  a backend linked to one agent: ask for tasks, follow them, answer pauses, check callbacks; for(tenant) is
 //           the same agent working for one of the many it serves at once (a user, an account, a
 //           team, a business), each kept apart

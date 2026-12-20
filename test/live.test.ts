@@ -75,7 +75,7 @@ test('an owner lists, downloads and deletes the files its agent keeps, any sessi
   const ai = fakeAi((request) => {
     if (request.path === '/agents/shop/stored-files/fil_9' && request.method === 'GET') return { text: 'sku,price', headers: { 'content-type': 'text/csv' } };
     if (request.path === '/agents/shop/stored-files/fil_404') return { status: 404, body: { error: 'No such file.' } };
-    if (request.path.startsWith('/agents/shop/stored-files')) return { body: { files: [{ id: 'fil_9', name: 'prices.csv' }], usedBytes: 9, maxBytes: 100, filesBytes: 9, memoryBytes: 0 } };
+    if (request.path.startsWith('/agents/shop/stored-files')) return { body: { files: [{ id: 'fil_9', name: 'prices.csv' }], usedBytes: 9, maxBytes: 100, filesBytes: 9, dataBytes: 0 } };
     return { body: {} };
   });
   const spredr = new Spredr({ token: 'spr_owner', ai: BASE, fetch: ai.fetch });

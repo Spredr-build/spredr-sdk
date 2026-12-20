@@ -2,7 +2,7 @@
 
 import { client, query, type Client, type ClientOptions } from './http.ts';
 import { Tasks, type Tenant } from './tasks.ts';
-import type { AgentInfo, ExportFilter, Fact, Freedom, Json, Lesson, LessonVersion, Limits, MemoryUse, Pause, Redeploy, SessionFile, Summary, Task, TenantLimits, TenantUsage, Thread, Traces } from './types.ts';
+import type { AgentInfo, AgentSpace, ExportFilter, Freedom, Json, Lesson, LessonVersion, Limits, Pause, Redeploy, SessionFile, Summary, Task, TenantLimits, TenantUsage, Thread, Traces } from './types.ts';
 
 /** The export's query: a moment alone is «since», as before. */
 function exportQuery(filter: Date | string | ExportFilter | undefined): string {
@@ -47,8 +47,8 @@ export class Spredr {
   }
 
   /** What waits for a person across every agent: open questions, tasks that failed in the last `hours`, and agents whose
-   *  memory is 80 % full or more. */
-  async inbox(hours = 24): Promise<{ questions: (Pause & { agent: string })[]; errors: Task[]; memory: { agent: string; usedBytes: number; maxBytes: number; full: boolean }[] }> {
+   *  space is 80 % full or more. */
+  async inbox(hours = 24): Promise<{ questions: (Pause & { agent: string })[]; errors: Task[]; space: { agent: string; usedBytes: number; maxBytes: number; full: boolean }[] }> {
     return this.#client.call('GET', `/inbox${query({ hours })}`);
   }
 
@@ -166,8 +166,8 @@ export class OwnedAgent {
   }
 
   /** Every file its sessions keep, newest first (each with its tenant, conversation and place in the bucket), and how full
-   *  its room for them is. */
-  async storedFiles(options: { before?: string; limit?: number } = {}): Promise<{ files: SessionFile[]; usedBytes: number; maxBytes: number; filesBytes: number; memoryBytes: number }> {
+   *  its space is: those files and what Rein-L keeps of its tasks (dataBytes). */
+  async storedFiles(options: { before?: string; limit?: number } = {}): Promise<{ files: SessionFile[]; usedBytes: number; maxBytes: number; filesBytes: number; dataBytes: number }> {
     return this.#client.call('GET', `${this.#path}/stored-files${query(options)}`);
   }
 
@@ -182,24 +182,10 @@ export class OwnedAgent {
     await this.#client.call('DELETE', `${this.#path}/stored-files/${encodeURIComponent(id)}`);
   }
 
-  /** How full its memory is (warn from 80 %, full from 95 %), and whether unchanged facts are forgotten. */
-  async memoryUse(): Promise<MemoryUse> {
-    return (await this.#client.call<{ use: MemoryUse }>('GET', `${this.#path}/memory/use`)).use;
-  }
-
-  /** What it remembers; `tenant` narrows it to one tenant's. */
-  async memory(options: { scope?: string; q?: string; limit?: number; tenant?: string } = {}): Promise<Fact[]> {
-    return (await this.#client.call<{ facts: Fact[] }>('GET', `${this.#path}/memory${query(options)}`)).facts;
-  }
-
-  async editFact(id: string, text: string, data?: Json): Promise<Fact> {
-    return (await this.#client.call<{ fact: Fact }>('PATCH', `${this.#path}/memory/${encodeURIComponent(id)}`, { text, ...(data === undefined ? {} : { data }) })).fact;
-  }
-
-  /** Erases everything the agent keeps under a scope (a customer who asks to be forgotten): the agent's own, or one
-   *  tenant's. */
-  async forget(scope: string, tenant?: string): Promise<number> {
-    return (await this.#client.call<{ forgotten: number }>('POST', `${this.#path}/memory/forget`, { scope, ...(tenant ? { tenant } : {}) })).forgotten;
+  /** How full its space is (warn from 80 %, full from 95 %): its sessions' files and what Rein-L keeps of its tasks.
+   *  Full, a new file is refused saying so. Its notes (ctx.memory) take none of it. */
+  async space(): Promise<AgentSpace> {
+    return (await this.#client.call<{ space: AgentSpace }>('GET', `${this.#path}/space`)).space;
   }
 
   /** How free it is with each action in its own work (no tenant); a tenant's is `for(tenant).freedom()`. */

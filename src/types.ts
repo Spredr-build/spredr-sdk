@@ -176,14 +176,14 @@ export interface AskOptions {
   at?: Date | string;
   /** The conversation it belongs to (a customer, a ticket): tasks with the same thread read as one. */
   thread?: string;
-  /** Whom the agent works for in it (a user, an account, a team, a business): its memory, freedom, lessons and caps are that tenant's.
+  /** Whom the agent works for in it (a user, an account, a team, a business): its notes, freedom, lessons and caps are that tenant's.
    *  A tenant session (`caller.for(tenant)`) sets it for you. */
   tenant?: string;
   /** What you call this task, so its owner tells it apart in the panel: «Refund for order 1042». One line, up to 120. */
   title?: string;
 }
 
-/** One step inside a task: a model call, a tool, a memory read. Its trace and its costs come from these. */
+/** One step inside a task: a model call, a tool, a note read. Its trace and its costs come from these. */
 /** What the task shows in its page in spredr's panel (ctx.show): a block of one of the types the panel draws, with its
  *  fields, or a type of your own with `as`, the base type to draw it with (until then the panel shows it as JSON).
  *  - answer: `sections` [{ title, paragraphs: [[text | { cite: [n] }]] }], `sources` [{ id, title, domain, date, cited }]
@@ -271,8 +271,6 @@ export interface Limits {
   sleepAfterMinutes?: number | null;
   /** Days its finished tasks are kept: 7, 30, 60, 90, 365 or 1825, never past what the plan keeps; null: the plan's. */
   keepDays?: 7 | 30 | 60 | 90 | 365 | 1825 | null;
-  /** Days a fact may go unchanged before it is forgotten: 30, 90, 180 or 365; null: never by itself. */
-  forgetAfterDays?: 30 | 90 | 180 | 365 | null;
   /** What of each task's content you keep seeing: masked when you read it (a task, the list, the export); the agent and
    *  the task's caller always get it whole. null: everything, as it is. */
   data?: DataRules | null;
@@ -296,8 +294,6 @@ export interface ExportFilter {
   kind?: string[];
 }
 
-/** How full an agent's memory is: what its facts hold of what its plan gives it, in bytes. warn from 80 %, full from
- *  95 % (the next fact may not fit: not kept, the task goes on). */
 /** What a task's stream gives, in order: pieces of its live answer, its other events (steps, progress, a question), and
  *  last the task as it finished, paused or failed. */
 export type StreamEvent = { type: 'delta'; text: string; seq: number } | { type: 'event'; event: TaskEvent } | { type: 'end'; task: Task };
@@ -316,17 +312,19 @@ export interface SessionFile {
   updatedAt?: string;
 }
 
-/** An agent's space: its memory and its sessions' files share it (its plan's, plus packs bought in spredr). */
-export interface MemoryUse {
-  /** Memory and files together. */
+/** An agent's space (its plan's, plus packs bought in spredr): its sessions' files and what Rein-L keeps of its tasks
+ *  share it. warn from 80 %, full from 95 % (a new file is refused saying so). Its notes (ctx.memory) take none of it. */
+export interface AgentSpace {
+  id: string;
+  /** Files and data together. */
   usedBytes: number;
   maxBytes: number;
-  memoryBytes: number;
   filesBytes: number;
+  dataBytes: number;
+  /** usedBytes of maxBytes, 0 to 1. */
   share: number;
   warn: boolean;
   full: boolean;
-  forgetAfterDays: number | null;
 }
 
 /** Where an agent's traces go: an OTLP/HTTP endpoint and the names of its headers (their values never come back). */
@@ -342,8 +340,6 @@ export interface TenantLimits {
   autoPerDay?: number | null;
   /** Model spend a day for this tenant; past it, its new tasks are refused until tomorrow (the others go on). */
   spendPerDayUsd?: number | null;
-  /** Facts it may hold of the agent's memory, which all its tenants share. */
-  facts?: number | null;
 }
 
 /** What one tenant used in a while: its tasks and what their model calls cost. */
@@ -365,7 +361,6 @@ export interface TenantInfo {
   ownCaps: boolean;
   today: TenantUsage;
   month: TenantUsage;
-  facts: number;
   openQuestions: number;
 }
 

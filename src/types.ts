@@ -203,6 +203,17 @@ export interface Block {
   [field: string]: Json | undefined;
 }
 
+/** What filled a model call's prompt, by what it is: its instructions, its tools (what they are, their calls and what
+ *  they gave), what it learned (its owner's rules, its memory), files it read or wrote, and what was said. Any unit, the
+ *  same for all (characters do): spredr turns them into the call's own tokens. */
+export interface ContextParts {
+  instructions?: number;
+  tools?: number;
+  learned?: number;
+  files?: number;
+  talk?: number;
+}
+
 export interface Step {
   kind: 'model' | 'tool' | 'memory' | 'other';
   name: string;
@@ -216,6 +227,8 @@ export interface Step {
   /** Input tokens read from the model's prompt cache, and written to it. */
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  /** Of a model call: what filled its prompt, so its session shows what takes the room. */
+  context?: ContextParts;
   /** What the call cost. Absent: spredr prices its tokens at its model's list price and marks it as an estimate. */
   costUsd?: number;
   ok?: boolean;

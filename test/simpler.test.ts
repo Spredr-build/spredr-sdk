@@ -75,6 +75,21 @@ test('ctx.model times the call and reports its model and tokens, read from the a
   assert.deepEqual({ kind: step?.kind, name: step?.name, model: step?.model, tokensIn: step?.tokensIn, tokensOut: step?.tokensOut }, { kind: 'model', name: 'claude-haiku-5-5', model: 'claude-haiku-5-5', tokensIn: 90, tokensOut: 12 });
 });
 
+test('ctx.model says what filled the prompt when it is told, in whole numbers; told nothing, it says nothing', async (t) => {
+  const { ai, give } = await running(t, (agent) => agent.on('reply', async (_, ctx) => {
+    await ctx.model(async () => ({ model: 'claude-haiku-5-5', usage: { input_tokens: 90, output_tokens: 12 } }), 'first', { instructions: 40.6, tools: 0, files: -3, talk: Number.NaN });
+    await ctx.model(async () => ({ model: 'claude-haiku-5-5', usage: { input_tokens: 90, output_tokens: 12 } }), 'second');
+    return 'ok';
+  }));
+  await give(delivery('reply', {}));
+  assert.equal((await resultOf(ai)).result, 'ok');
+  const steps = ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/steps').flatMap((one) => (one.json as { steps: Record<string, unknown>[] }).steps);
+  assert.deepEqual(steps.find((one) => one.name === 'first')?.context, { instructions: 41, tools: 0, files: 0 });
+  const second = steps.find((one) => one.name === 'second');
+  assert.ok(second && !('context' in second));
+  assert.equal(second.tokensIn, 90);
+});
+
 // a schema as zod, valibot or arktype give one: only the Standard Schema face matters
 const textInput: StandardSchemaV1<{ text: string }, { text: string; length: number }> = {
   '~standard': {

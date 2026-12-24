@@ -12,7 +12,7 @@ import type { Client } from './http.ts';
 import { NotFoundError, PartError, RateLimitError } from './errors.ts';
 import { query } from './http.ts';
 import { needsOf, needsQuestion, PERMISSION_ACTION } from './needs.ts';
-import type { Answer, Block, Fact, Json, ModelAccess, ModelProvider, ModelWire, Need, Precedent, SessionFile, Step, Task } from './types.ts';
+import type { Answer, Block, ContextParts, Fact, Json, ModelAccess, ModelProvider, ModelWire, Need, Precedent, SessionFile, Step, Task } from './types.ts';
 import { usageOf } from './usage.ts';
 
 /** Two JSON values with the same content, whatever the order of their keys. */
@@ -141,8 +141,9 @@ export interface Context {
    *  SPREDR_MCP_KEY not set). */
   modelAccess(provider: ModelProvider, wire?: ModelWire): ModelAccess | null;
   /** A model call, timed and reported with its model and tokens read from the answer (Claude, OpenAI, the AI SDK):
-   *  `await ctx.model(() => claude.messages.create({ … }))`. `name` defaults to the model. Done once per task, as track. */
-  model<T>(work: () => Promise<T>, name?: string): Promise<T>;
+   *  `await ctx.model(() => claude.messages.create({ … }))`. `name` defaults to the model. `context` says what filled its
+   *  prompt, for the session's card. Done once per task, as track. */
+  model<T>(work: () => Promise<T>, name?: string, context?: ContextParts): Promise<T>;
   /** A task for later (a reminder, a follow-up), for the same tenant and thread. Done once per task, as track. */
   later(kind: string, input: Json, at: Date | string, key?: string): Promise<void>;
   /** Hands a part of this task to another of your agents (by name) and waits for what it gives back: its result, or a
@@ -195,6 +196,10 @@ function memoOf(value: unknown): { value?: Json } | undefined {
     return undefined;
   }
 }
+
+/** What filled a prompt, as ai takes it: whole numbers, none below zero. */
+const wholeParts = (parts: ContextParts): ContextParts =>
+  Object.fromEntries(Object.entries(parts).filter(([, size]) => Number.isFinite(size)).map(([part, size]) => [part, Math.max(0, Math.round(size))]));
 
 /** How long one ask for a part waits on ai (the agent's heartbeat keeps the task's place meanwhile), how long between
  *  asks while a part waits for a person's answer (an ai that cannot step a task aside), and how long before asking
@@ -443,7 +448,7 @@ export function working(client: Client, delivery: Delivery, signer?: { from: str
       return Promise.resolve(openSandbox({ client, taskPath: path, attempt: task.attempt, signer, report }, options, options.key ?? String(sandboxesAsked)));
     },
     track: (kind, name, work, usage) => once(kind, name, name, work, (value) => (usage ? usage(value) : {}), true),
-    model: (work, name) => once('model', name ?? '', (value) => name ?? usageOf(value).model ?? 'model', work, usageOf),
+    model: (work, name, context) => once('model', name ?? '', (value) => name ?? usageOf(value).model ?? 'model', work, (value) => ({ ...usageOf(value), ...(context ? { context: wholeParts(context) } : {}) })),
     later: (kind, input, at, key) => once('other', `later:${kind}`, `later ${kind}`, async () => {
       await call('POST', '/agent/tasks', { kind, input, at: new Date(at).toISOString(), ...(key ? { key } : {}), ...(tenant ? { tenant } : {}), ...(thread ? { thread } : {}) }, { idempotent: Boolean(key) });
     }, () => ({})),

@@ -366,6 +366,11 @@ It reaches only the sites on the agent's list (its Sandbox settings in spredr); 
 there with «Allow». A model is reached with the agent's own key added on the way out: inside the sandbox
 `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` point at it, and the key never enters the sandbox.
 
+In spredr local, when the session thinks with a model of your Ollama, those same variables point at that model
+instead, also through the way out. Claude Code in the sandbox needs nothing more: it is told the model and the context
+your Ollama gives it. Every call goes to that one model, whichever model the call names, and the sandbox can only ask
+it for an answer or the list of models, never download or delete one.
+
 A `browser` sandbox drives its own Chrome. The person in the panel watches it live, and every step is kept as a
 picture with where the pointer was. A site's password saved in spredr (on that site, in the agent's Sandbox settings)
 is typed by the browser only into that site's pages, and never reaches your code:

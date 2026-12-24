@@ -93,11 +93,13 @@ export interface Sandbox {
   readonly id: string;
   /** The kind asked for: with a fallback the one opened is either (a project box has `docker`; a code box does not). */
   readonly kind: SandboxKind;
-  /** Runs a command in bash, in /work (or `cwd` under it), at most `timeoutSeconds` (60 by default, 600 at most). */
+  /** Runs a command in bash, in /work (in spredr local, the folder of yours the box opened), or `cwd` under it, at most
+   *  `timeoutSeconds` (60 by default, 600 at most). */
   exec(command: string, options?: { cwd?: string; env?: Record<string, string>; timeoutSeconds?: number; title?: string }): Promise<ExecResult>;
   write(path: string, data: string | Uint8Array, options?: { title?: string }): Promise<void>;
-  read(path: string, options?: { title?: string }): Promise<Uint8Array>;
-  readText(path: string, options?: { title?: string }): Promise<string>;
+  /** `optional`: the file may not be there. It still throws NotFoundError, and its step does not count as failed. */
+  read(path: string, options?: { title?: string; optional?: boolean }): Promise<Uint8Array>;
+  readText(path: string, options?: { title?: string; optional?: boolean }): Promise<string>;
   /** Waits until it answers. Never needed: the first call waits for it. It throws what the open could not do
    *  (SandboxUnavailable: its sandbox time spent, too many open, a kind turned off, no room). */
   ready(): Promise<void>;
@@ -289,7 +291,7 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
 
   /** Runs one call and says it as a step: what it did there, and how it went. `did`: it changes something there that
    *  ai cannot tell from its action alone (a browser's click, not its look): its task worked when it went well. */
-  async function stepped<T>(action: string, name: string, work: () => Promise<T>, ok: (value: T) => boolean = () => true, detail: (value: T) => string = () => '', did = false): Promise<T> {
+  async function stepped<T>(action: string, name: string, work: () => Promise<T>, ok: (value: T) => boolean = () => true, detail: (value: T) => string = () => '', did = false, expected: (error: unknown) => boolean = () => false): Promise<T> {
     // an open that failed is said by its own step: the call only throws it
     const { id } = await where;
     const started = Date.now();
@@ -298,7 +300,7 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
       await deps.report({ kind: 'tool', name: name.slice(0, 200), ms: Date.now() - started, ok: ok(value), ...(did ? { did: true } : {}), detail: detail(value).slice(0, 300), sandbox: { id, action } });
       return value;
     } catch (error) {
-      await deps.report({ kind: 'tool', name: name.slice(0, 200), ms: Date.now() - started, ok: false, detail: (error instanceof Error ? error.message : String(error)).slice(0, 300), sandbox: { id, action } });
+      await deps.report({ kind: 'tool', name: name.slice(0, 200), ms: Date.now() - started, ...(expected(error) ? { ok: true, detail: '' } : { ok: false, detail: (error instanceof Error ? error.message : String(error)).slice(0, 300) }), sandbox: { id, action } });
       throw error;
     }
   }
@@ -321,7 +323,7 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
       return stepped('write', options.title ?? path, async () => { await ask('PUT', `/files?path=${encodeURIComponent(path)}`, bytes, slackMs * 2); }, () => true, () => `${String(bytes.length)} bytes`);
     },
     read(path, options = {}) {
-      return stepped('read', options.title ?? path, async () => new Uint8Array(await (await ask('GET', `/files?path=${encodeURIComponent(path)}`, '', slackMs * 2)).arrayBuffer()), () => true, (bytes) => `${String(bytes.length)} bytes`);
+      return stepped('read', options.title ?? path, async () => new Uint8Array(await (await ask('GET', `/files?path=${encodeURIComponent(path)}`, '', slackMs * 2)).arrayBuffer()), () => true, (bytes) => `${String(bytes.length)} bytes`, false, (error) => options.optional === true && error instanceof NotFoundError);
     },
     async readText(path, options = {}) {
       return new TextDecoder().decode(await this.read(path, options));

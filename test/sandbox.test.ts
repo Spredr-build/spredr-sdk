@@ -123,6 +123,8 @@ test('a sandbox gone (its time ran out, stopped) comes as SandboxStopped, and is
   const box = await openSandbox(deps, { kind: 'code' }, '1');
   await assert.rejects(box.exec('ls'), SandboxStopped);
   assert.equal(steps.at(-1)?.ok, false);
+  await assert.rejects(box.readText('src/game.mjs', { optional: true }), SandboxStopped);
+  assert.equal(steps.at(-1)?.ok, false, 'a sandbox gone is a failure, whatever was asked of it');
 });
 
 test('a refusal of the sandbox\'s own (a file it does not have) is not «gone»: it is there and says why', async () => {
@@ -132,6 +134,9 @@ test('a refusal of the sandbox\'s own (a file it does not have) is not «gone»:
   assert.ok(refused instanceof NotFoundError && !(refused instanceof SandboxStopped), 'a file not found, never a sandbox gone');
   assert.match(String(refused), /said: no file at src\/game\.mjs/);
   assert.equal(steps.at(-1)?.ok, false);
+  // one that may not be there still throws, and its step did not fail
+  await assert.rejects(box.readText('src/game.mjs', { optional: true }), NotFoundError);
+  assert.deepEqual([steps.at(-1)?.ok, steps.at(-1)?.detail], [true, '']);
   // a proxy's page while it does not answer is still gone
   const down = world({ boxAnswers: () => new Response('<html>502 Bad Gateway</html>', { status: 502 }) });
   await assert.rejects((await openSandbox(down.deps, { kind: 'code' }, '1')).exec('ls'), SandboxStopped);

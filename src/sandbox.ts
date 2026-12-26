@@ -123,6 +123,38 @@ interface Opened { sandbox: { id: string; state: string; kind: string; url: stri
 /** Where an open sandbox answers. */
 interface Where { id: string; url: string }
 
+/** Set by a tool on a command of its own, which no person would type: a look at the box. The box's console leaves it out,
+ *  and its step says it was a look, so it is never taken for work its agent did. */
+const QUIET_ENV = 'SPREDR_QUIET';
+/** A line that never says why something failed: what npm prints whatever ran under it, where in the code it went through,
+ *  the runner's sums and what did pass. */
+const NOISE = /^\s*(?:npm (?:notice|fund|warn)\b|node:internal\/|Node\.js v\d|ℹ |✔ |\^+\s*$|$)|^\s+at\s/;
+/** One that says it: an error by its name, a test that failed, a compiler's or git's own word. */
+const TELLS = /^\s*(?:\[?[\w.]*(?:Error|Exception)(?=:| \[| in |$)|[✖✗×]|not ok\b|FAIL(?:ED)?\b|E {2,}|error\b|fatal:)|: error\b/;
+const COLOURS = /\u001b\[[\d;]*m/g;
+/** How much of what it printed a failed command's step keeps. */
+const WHY_MOST = 240;
+/** Why a command failed, for its step: from the first line that says it, on its stderr or else its stdout, where most test
+ *  runners do; with none, the end of what it printed. A person read «at async ModuleLoader.executeModuleJob» in place of
+ *  the error over it (25 Dec 2026). */
+function whyOf(run: ExecResult): string {
+  const said = [run.stderr, run.stdout].map((text) => text.replace(COLOURS, '').split('\n').filter((line) => !NOISE.test(line)).map((line) => line.trimEnd()));
+  for (const lines of said) {
+    const from = lines.findIndex((line) => TELLS.test(line));
+    if (from >= 0) return `: ${lines.slice(from).join('\n').trim().slice(0, WHY_MOST)}`;
+  }
+  const last = said.map((lines) => lines.join('\n').trim()).find((text) => text !== '');
+  return last === undefined ? '' : `: ${last.slice(-WHY_MOST)}`;
+}
+
+const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
+const SEARCHES = /^(?:git\s+)?(?:[ef]?grep|rg)\b/;
+/** A search that found nothing ends with 1 and prints nothing: it went well, and said that there is none (25 Dec 2026: a
+ *  person read «Falló, exit 1» in red over a grep of an agent that was only looking). */
+const foundNothing = (command: string, run: ExecResult): boolean =>
+  run.exitCode === 1 && !run.timedOut && run.stdout.trim() === '' && run.stderr.trim() === ''
+  && SEARCHES.test((command.replace(QUOTED, "''").split(/\|\||&&|[|;&\n]/).at(-1) ?? '').trim());
+
 export interface SandboxDeps {
   client: Pick<Client, 'call'>;
   /** /agent/tasks/<id> */
@@ -130,6 +162,10 @@ export interface SandboxDeps {
   attempt: number;
   signer: { from: string; key: KeyObject };
   report(step: Step): Promise<void>;
+  /** A call stands waiting for the box to start (true), and it started or could not (false). */
+  waits?(on: boolean): void;
+  /** Milliseconds a call waits before it says so (TOLD_WAITS_MS). */
+  waitsAfterMs?: number;
   fetch?: typeof fetch;
   /** Milliseconds a call to the sandbox may take beyond its command's own time. */
   slackMs?: number;
@@ -140,6 +176,8 @@ export interface SandboxDeps {
 /** How long an open keeps asking for its sandbox (the same key: the same sandbox) while it starts: when no machine has
  *  room, spredr buys one (about three minutes) and places it there. Each ask is held at most ~30 s by spredr. */
 const OPEN_WAIT_MS = 8 * 60_000;
+/** How long a call waits for its box before whoever watches is told so: a warm one starts in less. */
+const TOLD_WAITS_MS = 2_000;
 /** Between two asks that came back at once, so a quick answer never turns into a tight loop. */
 const OPEN_PAUSE_MS = 2_000;
 const DEFAULT_EXEC_S = 60;
@@ -265,10 +303,23 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
   let known: Where | null = null;
   const where = opening.then((at) => { known = at; return at; });
   where.catch(() => undefined);
+  /** Where it answers, once it does. A call that has to wait for it says so (25 Dec 2026: «Corre cat README.md» for 98 s,
+   *  while its box waited for memory). */
+  async function there(): Promise<Where> {
+    if (known) return known;
+    let told = false;
+    const soon = setTimeout(() => { told = true; deps.waits?.(true); }, deps.waitsAfterMs ?? TOLD_WAITS_MS);
+    try {
+      return await where;
+    } finally {
+      clearTimeout(soon);
+      if (told) deps.waits?.(false);
+    }
+  }
 
   /** One signed request to the sandbox: the whole path is signed, its id in it, so it opens this sandbox and no other. */
   async function ask(method: 'GET' | 'POST' | 'PUT', rest: string, body: string | Uint8Array, timeoutMs: number): Promise<Response> {
-    const { id, url } = await where;
+    const { id, url } = await there();
     const base = url.replace(/\/+$/, '');
     const path = `${new URL(base).pathname}${rest}`;
     const headers = { ...signedHeaders(deps.signer.from, deps.signer.key, method, path, body), 'x-spredr-attempt': String(deps.attempt), 'x-spredr-task': taskOf(deps.taskPath), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) };
@@ -293,7 +344,7 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
    *  ai cannot tell from its action alone (a browser's click, not its look): its task worked when it went well. */
   async function stepped<T>(action: string, name: string, work: () => Promise<T>, ok: (value: T) => boolean = () => true, detail: (value: T) => string = () => '', did = false, expected: (error: unknown) => boolean = () => false): Promise<T> {
     // an open that failed is said by its own step: the call only throws it
-    const { id } = await where;
+    const { id } = await there();
     const started = Date.now();
     try {
       const value = await work();
@@ -308,15 +359,15 @@ function sandboxAt(deps: SandboxDeps, opening: Promise<Where>, kind: SandboxKind
   return {
     get id() { return known?.id ?? ''; },
     kind,
-    async ready() { await where; },
+    async ready() { await there(); },
     exec(command, options = {}) {
       const seconds = Math.min(600, Math.max(1, options.timeoutSeconds ?? DEFAULT_EXEC_S));
-      return stepped('exec', options.title ?? command, async () => {
+      return stepped(options.env?.[QUIET_ENV] ? 'look' : 'exec', options.title ?? command, async () => {
         const response = await ask('POST', '/exec', JSON.stringify({ command, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.env ? { env: options.env } : {}), timeoutSeconds: seconds }), seconds * 1000 + slackMs);
         const run: unknown = await response.json();
         const field = (name: string): unknown => (typeof run === 'object' && run !== null ? Object.entries(run).find(([key]) => key === name)?.[1] : undefined);
         return { exitCode: Number(field('exitCode') ?? 1), stdout: String(field('stdout') ?? ''), stderr: String(field('stderr') ?? ''), ms: Number(field('ms') ?? 0), timedOut: field('timedOut') === true };
-      }, (run) => run.exitCode === 0, (run) => (run.exitCode === 0 ? '' : `exit ${String(run.exitCode)}${run.timedOut ? ' (timed out)' : ''}${run.stderr.trim() ? `: ${run.stderr.trim().slice(-240)}` : ''}`));
+      }, (run) => run.exitCode === 0 || foundNothing(command, run), (run) => (run.exitCode === 0 || foundNothing(command, run) ? '' : `exit ${String(run.exitCode)}${run.timedOut ? ' (timed out)' : ''}${whyOf(run)}`));
     },
     write(path, data, options = {}) {
       const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;

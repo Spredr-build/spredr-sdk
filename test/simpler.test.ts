@@ -209,6 +209,41 @@ test('when the handler takes another way, the journal stops there and the rest r
   assert.deepEqual((await resultOf(ai)).result, ['other', 'third'], 'first replayed; at «other» the way changed, so third runs too');
 });
 
+// 25 Dec 2026: agents with this SDK on an ai from the day before lost every step they left, and a task that came back
+// asked its agents for the same work again
+test('an ai from before refuses the place: the step goes again without it, and the ones after it too', async (t) => {
+  const { ai, give } = await running(t, (agent) => agent.on('reply', async (_, ctx) => {
+    for (const name of ['one', 'two']) await ctx.track('tool', name, async () => name);
+    return 'ok';
+  }), (one) => (one.path.endsWith('/steps') && one.body.includes('"place"') ? { status: 400, body: { error: 'The steps do not match.' } } : undefined));
+  await give(delivery('reply', {}));
+  await resultOf(ai);
+  const told = ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/steps').map((one) => (one.json as { steps: { memo?: object }[] }).steps.map((step) => step.memo));
+  assert.deepEqual(told, [[{ key: 'tool:one', value: 'one', place: 0 }], [{ key: 'tool:one', value: 'one' }], [{ key: 'tool:two', value: 'two' }]]);
+});
+
+test('what a run leaves on another way carries its place in the journal, so ai keeps it instead of the old one', async (t) => {
+  const { ai, give } = await running(t, (agent) => agent.on('reply', async (_, ctx) => {
+    for (const name of ['first', 'other', 'third']) await ctx.track('tool', name, async () => name);
+    return 'ok';
+  }));
+  await give(delivery('reply', {}, { memo: [{ key: 'tool:first', has: true, value: 1 }, { key: 'tool:second', has: true, value: 2 }] }));
+  await resultOf(ai);
+  const steps = ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/steps').flatMap((one) => (one.json as { steps: { memo?: { key: string; place: number } }[] }).steps);
+  assert.deepEqual(steps.map((step) => [step.memo?.key, step.memo?.place]), [['tool:other', 1], ['tool:third', 2]]);
+});
+
+test('a question asked on another way finds the answer it got, past the ones of the way it no longer takes', async (t) => {
+  const asks = (question: string) => ({ action: 'permission', question: 'Needs the folder', data: { needs: [{ kind: 'folder', target: 'project', why: question }] } });
+  const { ai, give } = await running(t, (agent) => agent.on('reply', async (_, ctx) => {
+    const { action, question, data } = asks('to run the tests');
+    return { said: (await ctx.ask(action, question, { data })).note ?? '' };
+  }));
+  await give(delivery('reply', {}, { answers: [{ pause: 'pz_1', ...asks('to read it'), yes: true, note: 'the first' }, { pause: 'pz_2', ...asks('to run the tests'), yes: true, note: 'the second' }] }));
+  assert.deepEqual((await resultOf(ai)).result, { said: 'the second' });
+  assert.equal(ai.last('/agent/tasks/tsk_1/pause'), undefined, 'nobody is asked again');
+});
+
 test('a question about another action than the one answered asks for real', async (t) => {
   const { ai, give } = await running(t, (agent) => agent.on('reply', async (_, ctx) => ({ answer: await ctx.ask('notify', 'Tell luis?') })),
     (request) => (request.path.endsWith('/pause') ? { body: { pause: { status: 'open', answer: null } } } : undefined));
@@ -226,7 +261,7 @@ test('what a step gives back travels as JSON; too big or not JSON, the step keep
   await give(delivery('reply', {}));
   await resultOf(ai);
   const memos = ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/steps').flatMap((one) => (one.json as { steps: { name: string; memo?: unknown }[] }).steps).map((step) => [step.name, step.memo]);
-  assert.deepEqual(memos, [['nothing', { key: 'tool:nothing' }], ['big', undefined], ['circular', undefined]]);
+  assert.deepEqual(memos, [['nothing', { key: 'tool:nothing', place: 0 }], ['big', undefined], ['circular', undefined]]);
 });
 
 test('a step that gave back nothing gives back nothing again', async (t) => {

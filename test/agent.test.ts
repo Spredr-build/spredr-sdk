@@ -84,6 +84,36 @@ test('ctx carries the task, its lessons, its precedents and whether it is a tria
   assert.deepEqual((seen as { precedents: unknown }).precedents, [], 'an ai from before precedents sends none');
 });
 
+test('it says it takes how hard to think; an ai from before that refuses the hello is greeted again without it, once', async (t) => {
+  const { ai } = await running(t, { reply: () => 'ok' }, undefined, { takesLevel: true });
+  assert.equal((ai.last('/agent/hello')?.json as { takesLevel?: boolean }).takesLevel, true);
+  const old = await running(t, { reply: () => 'ok' }, ({ path, json }) => (path === '/agent/hello' && 'takesLevel' in (json as object) ? { status: 400, body: { error: 'takesLevel is not something an agent says.' } } : undefined), { takesLevel: true, description: 'Answers the shop' });
+  const hellos = old.ai.seen.filter((one) => one.path === '/agent/hello');
+  assert.equal(hellos.length, 2, 'at once, not after a wait');
+  assert.deepEqual(hellos[1]?.json, { description: 'Answers the shop', tasks: [{ kind: 'reply' }], sdk: SDK_VERSION });
+});
+
+test('ctx.modelInUse says the task\'s model, how it is spoken to and how hard to think; null when there is none', async (t) => {
+  let using: unknown = { provider: 'claude-code', model: 'opus', wire: 'anthropic', chosen: true, level: 'high' };
+  let seen: unknown = 'not run';
+  const route: Route = ({ path }) => (path.startsWith('/model') ? { body: { using } } : undefined);
+  const { ai, give } = await running(t, { reply: async (_, ctx) => { const now = await ctx.modelInUse(); seen = [now, now && ctx.modelAccess(now.provider, now.wire)?.baseURL]; return 'ok'; } }, route, { modelUrl: 'https://api.spredr.cloud/ai/model/', mcpKey: 'mcp_k' });
+  await give(delivery('reply', {}));
+  await resultOf(ai);
+  assert.deepEqual(seen, [{ provider: 'claude-code', model: 'opus', wire: 'anthropic', level: 'high' }, 'https://api.spredr.cloud/ai/model/task/tsk_1/claude-code']);
+  const asked = ai.last('/model?task=tsk_1');
+  assert.equal(asked?.headers['x-api-key'], 'mcp_k', 'this task\'s own, with the agent\'s key');
+  // an ai from before says neither its wire nor a level
+  using = { provider: 'ollama', model: 'qwen4' };
+  await give(delivery('reply', {}, { id: 'tsk_2' }));
+  await resultOf(ai, 'tsk_2');
+  assert.deepEqual(seen, [{ provider: 'ollama', model: 'qwen4', wire: 'openai', level: null }, 'https://api.spredr.cloud/ai/model/task/tsk_2/ollama/v1']);
+  using = null;
+  await give(delivery('reply', {}, { id: 'tsk_3' }));
+  await resultOf(ai, 'tsk_3');
+  assert.deepEqual(seen, [null, null]);
+});
+
 test('ctx.modelAccess gives each provider\'s SDK its base through spredr, named after the task, and the MCP key; null without them', async (t) => {
   let seen: unknown;
   const { ai, give } = await running(t, { reply: (_, ctx) => { seen = { anthropic: ctx.modelAccess('anthropic'), openai: ctx.modelAccess('openai'), xai: ctx.modelAccess('xai'), azure: ctx.modelAccess('azure'), azureClaude: ctx.modelAccess('azure', 'anthropic') }; return 'ok'; } }, undefined, { modelUrl: 'https://api.spredr.cloud/ai/model/', mcpKey: 'mcp_k' });
@@ -133,6 +163,17 @@ test('ask goes on at once when the action is free, and when the task comes back 
   await give(delivery('refund', {}, { id: 'tsk_2', resume: { pause: 'pz_1', action: 'refund', yes: false, note: 'not this one' } }));
   assert.deepEqual((await resultOf(ai, 'tsk_2')).result, { answer: { pause: 'pz_1', action: 'refund', yes: false, note: 'not this one' } });
   assert.equal(ai.last('/agent/tasks/tsk_2/pause'), undefined, 'coming back with the answer asks nothing new');
+});
+
+test('need asks for the project\'s folder as its own kind, and a task knows whether its session has one', async (t) => {
+  const { ai, give } = await running(t, {
+    build: async (_, ctx) => ({ folder: ctx.task.folder ?? null, none: ctx.task.folder === null, answer: await ctx.need([{ kind: 'folder', target: 'project', why: 'to fix the prices' }]) }),
+  }, (request) => (request.path.endsWith('/pause') ? { body: { pause: { status: 'answered', answer: { yes: true } } } } : undefined));
+  await give(delivery('build', {}, { folder: null }));
+  assert.deepEqual((await resultOf(ai)).result, { folder: null, none: true, answer: { yes: true } });
+  assert.partialDeepStrictEqual(ai.last('/agent/tasks/tsk_1/pause')?.json, { data: { needs: [{ kind: 'folder', target: 'project', why: 'to fix the prices' }] } });
+  await give(delivery('build', {}, { id: 'tsk_2', folder: 'shop' }));
+  assert.partialDeepStrictEqual((await resultOf(ai, 'tsk_2')).result, { folder: 'shop' });
 });
 
 test('need asks for its whole list as one pause: a site as its host, the same need once, its question from the list', async (t) => {
@@ -239,11 +280,11 @@ test('memory, progress, steps and later tasks go to ai, signed by the agent', as
   ]);
   // the note, then remember and later as steps carrying their memo, so the next run does neither again
   // (steps travel in groups: a memo sends the ones gathered before it at once, in order)
-  const steps = ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/steps').flatMap((one) => (one.json as { steps: { kind: string; name: string; memo?: { key: string; value?: unknown } }[] }).steps);
+  const steps = ai.seen.filter((one) => one.path === '/agent/tasks/tsk_1/steps').flatMap((one) => (one.json as { steps: { kind: string; name: string; memo?: { key: string; value?: unknown; place: number } }[] }).steps);
   assert.deepEqual(steps.map((step) => [step?.kind, step?.name, step?.memo]), [
     ['other', 'note', undefined],
-    ['memory', 'remember', { key: 'memory:remember:customer:ana', value: { id: 'ft_1' } }],
-    ['other', 'later follow-up', { key: 'other:later:follow-up' }],
+    ['memory', 'remember', { key: 'memory:remember:customer:ana', value: { id: 'ft_1' }, place: 0 }],
+    ['other', 'later follow-up', { key: 'other:later:follow-up', place: 1 }],
   ]);
 });
 

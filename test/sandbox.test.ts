@@ -81,6 +81,41 @@ test('every call is a step of the task: what it did there, and whether it went w
   assert.match(steps[1]?.detail ?? '', /exit 1: FAIL/);
 });
 
+test('a command a tool runs only to look (SPREDR_QUIET) is a look in its step, never work of the agent', async () => {
+  const { deps, steps } = world();
+  const box = await openSandbox(deps, { kind: 'code' }, '1');
+  await box.exec('node -e "$SPREDR_SCRIPT"', { title: 'Miró qué cambió', env: { SPREDR_QUIET: '1' } });
+  await box.exec('npm test', { env: { CI: '1' } });
+  assert.deepEqual(steps.slice(1).map((step) => step.sandbox?.action), ['look', 'exec']);
+});
+
+test('a failed command\'s step says why: never npm\'s notices, and its stdout when stderr says nothing else', async () => {
+  const failed = async (stdout: string, stderr: string): Promise<string> => {
+    const { deps, steps } = world({ boxAnswers: () => new Response(JSON.stringify({ exitCode: 1, stdout, stderr, ms: 900, timedOut: false })) });
+    await (await openSandbox(deps, { kind: 'code' }, '1')).exec('npm test');
+    return steps[1]?.detail ?? '';
+  };
+  const NOTICES = 'npm notice\nnpm notice New major version of npm available! 11.21.3 -> 12.2.3\nnpm notice\n';
+  assert.equal(await failed('not ok 4 - un cupón de 30 sobre 20 deja 0\n', NOTICES), 'exit 1: not ok 4 - un cupón de 30 sobre 20 deja 0');
+  assert.equal(await failed('4 pass\n', `npm error Missing script: "test"\n${NOTICES}`), 'exit 1: npm error Missing script: "test"');
+  assert.equal(await failed('', NOTICES), 'exit 1');
+});
+
+test('and it says the error, not the places in the code it went through', async () => {
+  const why = async (stdout: string, stderr = ''): Promise<string> => {
+    const { deps, steps } = world({ boxAnswers: () => new Response(JSON.stringify({ exitCode: 1, stdout, stderr, ms: 900, timedOut: false })) });
+    await (await openSandbox(deps, { kind: 'code' }, '1')).exec('node -');
+    return (steps[1]?.detail ?? '').replace('exit 1: ', '');
+  };
+  const STACK = '    at async ModuleLoader.executeModuleJob (node:internal/modules/esm/loader:220:20)\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)\n\nNode.js v24.23.0\n';
+  assert.equal(await why('', `[stdin]:3\nthrow new Error('esperaba 80');\n^\n\nError: esperaba 80\n${STACK}`), 'Error: esperaba 80');
+  assert.equal(await why('', `node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/work/src/a.js'\n${STACK}`), "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/work/src/a.js'");
+  assert.equal(await why('', 'Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nValueError: no\n'), 'ValueError: no');
+  assert.equal(await why('✔ uno (0.4ms)\n✖ un cupón de 20 % sobre 50 deja 40 (0.6ms)\nℹ tests 5\nℹ fail 1\n\n✖ failing tests:\n\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  -950 !== 40\n      at TestContext.<anonymous> (file:///work/test/a.test.js:9:10)\n'), '✖ un cupón de 20 % sobre 50 deja 40 (0.6ms)\n✖ failing tests:\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  -950 !== 40');
+  assert.equal(await why("src/a.ts(3,1): error TS2322: Type 'x' is not assignable.\n"), "src/a.ts(3,1): error TS2322: Type 'x' is not assignable.");
+  assert.equal(await why('nada\nfin\n'), 'nada\nfin', 'with nothing that tells, the end of it');
+});
+
 test('a refusal comes as SandboxUnavailable with its code: from ready() and from the first call, said once as a failed step', async () => {
   const { deps, steps, requests } = world({ refuse: new SpredrError(402, 'Today\'s sandbox time is spent', 'trc_1', 'X05') });
   const box = openSandbox(deps, { kind: 'data' }, '1');
@@ -220,4 +255,47 @@ test('secret() and username(): the browser is told which site\'s saved login to 
     { action: 'type', secret: 'portal.acme.test', selector: '#password', title: 'Types the saved password of portal.acme.test' },
   ]);
   assert.equal(steps.at(-1)?.name, 'Types the saved password of portal.acme.test');
+});
+
+test('a call that waits for its box to start says so, and that it no longer does; one that starts soon says nothing', async () => {
+  const said: boolean[] = [];
+  let up = false;
+  const slow = world();
+  const call: SandboxDeps['client']['call'] = async <T>(): Promise<T> => {
+    await new Promise((done) => setTimeout(done, 40));
+    const answer: unknown = { sandbox: { id: ID, state: up ? 'ready' : 'placing', kind: 'code', url: up ? `https://box-1.box.spredr.test/${ID}` : '' } };
+    up = true;
+    return answer as T;
+  };
+  const deps: SandboxDeps = { ...slow.deps, client: { call }, openWaitMs: 5_000, waits: (on) => { said.push(on); }, waitsAfterMs: 10 };
+  const box = openSandbox(deps, { kind: 'code' }, '1');
+  assert.equal(said.length, 0, 'an open nobody waits for yet says nothing: its agent is thinking');
+  await box.exec('npm test');
+  assert.deepEqual(said, [true, false]);
+  await box.exec('npm test');
+  assert.deepEqual(said, [true, false], 'up, no call waits');
+
+  const quick = world();
+  await openSandbox({ ...quick.deps, waits: (on) => { said.push(on); }, waitsAfterMs: 200 }, { kind: 'code' }, '1').exec('ls');
+  assert.deepEqual(said, [true, false]);
+
+  const never = world({ waiting: 'No memory free.' });
+  await assert.rejects(openSandbox({ ...never.deps, waits: (on) => { said.push(on); }, waitsAfterMs: 5 }, { kind: 'code' }, '1').exec('ls'), SandboxUnavailable);
+  assert.deepEqual(said, [true, false, true, false], 'nor one that never started');
+});
+
+test('a search that finds nothing did not fail; one that could not look, or what failed before it, did', async () => {
+  const stepOf = async (command: string, run: { exitCode: number; stdout?: string; stderr?: string }) => {
+    const { deps, steps } = world({ boxAnswers: () => new Response(JSON.stringify({ stdout: '', stderr: '', ms: 3, timedOut: false, ...run })) });
+    const done = await openSandbox(deps, { kind: 'code' }, '1').exec(command);
+    const last = steps.at(-1);
+    return { exit: done.exitCode, ok: last?.ok, detail: last?.detail };
+  };
+  for (const command of ['grep -n "ejemplo\\|DIEZ\\|MITAD" README.md', "cd /work && grep -rn 'max' src", 'cat README.md | grep -i cupon', 'git grep applyCoupon', 'rg "a && b; c" src']) {
+    assert.deepEqual(await stepOf(command, { exitCode: 1 }), { exit: 1, ok: true, detail: '' }, command);
+  }
+  assert.equal((await stepOf('grep x nada.md', { exitCode: 2, stderr: 'grep: nada.md: No such file or directory' })).ok, false);
+  assert.equal((await stepOf('npm test && grep ok out.txt', { exitCode: 1, stdout: 'not ok 1' })).ok, false, 'npm test is what failed');
+  assert.equal((await stepOf('grep -q x README.md && npm test', { exitCode: 1 })).ok, false, 'the last one is no search');
+  assert.equal((await stepOf('node -e "process.exit(1)"', { exitCode: 1 })).ok, false);
 });

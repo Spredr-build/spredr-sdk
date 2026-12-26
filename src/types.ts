@@ -75,8 +75,9 @@ export interface Answer {
  *  - app: an app of spredr's catalog to connect (`github`)
  *  - repo: a repository its GitHub connection shares with it (`owner/name`)
  *  - agent: another agent of its owner it may ask (`researcher`)
- *  - variable: a variable of its project sandbox (`DATABASE_URL`), whose value only the person types */
-export type NeedKind = 'site' | 'app' | 'repo' | 'agent' | 'variable';
+ *  - variable: a variable of its project sandbox (`DATABASE_URL`), whose value only the person types
+ *  - folder: the folder of the person's computer its session works in (`project`; spredr local, `ctx.task.folder` null) */
+export type NeedKind = 'site' | 'app' | 'repo' | 'agent' | 'variable' | 'folder';
 
 export interface Need {
   kind: NeedKind;
@@ -236,6 +237,12 @@ export interface Step {
    *  and a loop end «done» (ctx.worked). A sandbox's runs and writes, and its browser's clicks and keys, say so on their
    *  own; say it of a step of your own with ctx.track's `usage` or ctx.step. Never of a read. */
   did?: boolean;
+  /** What people wrote in its thread that it read here, by id (ctx.standing). What an agent ends without reading is
+   *  asked of it again. */
+  read?: string[];
+  /** What it answers whoever wrote there while it goes on working, in markdown: its session shows these words in their
+   *  place, as it shows its answer. Up to 4,000 characters. */
+  answer?: string;
   /** The sandbox it happened in, and what it did there (exec, write, read): ctx.sandbox() fills it. */
   sandbox?: { id: string; action: string };
 }
@@ -377,8 +384,23 @@ export interface TenantInfo {
   openQuestions: number;
 }
 
-/** The providers an agent reaches through spredr with its owner's key (Conexiones › Modelos). */
-export type ModelProvider = 'anthropic' | 'openai' | 'xai' | 'azure';
+/** What an agent reaches through spredr (Conexiones › Modelos): with its owner's key, and on spredr local the models of
+ *  their own computer (Ollama) and their own Claude Code. */
+export type ModelProvider = 'anthropic' | 'openai' | 'xai' | 'azure' | 'ollama' | 'claude-code';
+
+/** How hard a model is asked to think, from the least to the most; each model takes some of them. */
+export type ModelLevel = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** What a task's model is now (ctx.modelInUse): its owner's choice, or whoever chose for this task. */
+export interface ModelInUse {
+  provider: ModelProvider;
+  model: string;
+  /** Which SDK speaks to it: ctx.modelAccess(provider, wire). */
+  wire: ModelWire;
+  /** How hard it was asked to think: Anthropic's `output_config.effort`, OpenAI's `reasoning_effort`. Null when nobody
+   *  chose: send nothing, and it thinks as it does. */
+  level: ModelLevel | null;
+}
 
 /** How a model is spoken to, so which SDK speaks to it: Anthropic's Messages, or OpenAI's chat completions (OpenAI's,
  *  xAI's, and on Azure every family but Claude). An Azure deployment of Claude speaks 'anthropic'. */

@@ -10,7 +10,7 @@
 import type { KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { PAUSED, working, type Context, type Delivery, type Reach } from './context.ts';
-import { ConflictError } from './errors.ts';
+import { BadRequestError, ConflictError } from './errors.ts';
 import { client, query, type Client, type ClientOptions } from './http.ts';
 import { validated, type InferInput, type InferOutput, type StandardSchemaV1 } from './schema.ts';
 import { aiVerifier, privateKeyOf, type Incoming } from './sign.ts';
@@ -34,6 +34,9 @@ export interface Manifest {
   judge?: string | null;
   /** The tools it can use, for its owner to see; asks: it asks before using it. */
   tools?: { name: string; description?: string; asks?: boolean }[];
+  /** It asks its model to think as hard as somebody chose for the task (ctx.modelInUse() says how hard): the panel offers
+   *  that choice only for an agent that says so. */
+  takesLevel?: boolean;
 }
 
 /** What to do with one kind of task: its input (checked by a schema when given one) in, its result out. */
@@ -143,15 +146,21 @@ export class Agent<K extends Kinds = {}> {
     return this;
   }
 
-  /** Says hello with the manifest (retrying while ai is not reachable yet). */
+  /** Says hello with the manifest (retrying while ai is not reachable yet). An ai from before `takesLevel` refuses a hello
+   *  that says it: said again without it, so the agent starts there too. */
   async hello(): Promise<void> {
     const kinds = [...this.#handlers.keys()].filter((kind) => kind !== this.#manifest.judge);
     const declared = this.#manifest.tasks ?? kinds.map((kind) => ({ kind }));
+    let { takesLevel } = this.#manifest;
     for (let tries = 1; ; tries++) {
       try {
-        await this.#client.call('POST', '/agent/hello', { ...this.#manifest, tasks: declared, sdk: SDK_VERSION }, { idempotent: true });
+        await this.#client.call('POST', '/agent/hello', { ...this.#manifest, takesLevel, tasks: declared, sdk: SDK_VERSION }, { idempotent: true });
         return;
       } catch (error) {
+        if (error instanceof BadRequestError && takesLevel !== undefined) {
+          takesLevel = undefined;
+          continue;
+        }
         if (tries >= HELLO_TRIES) throw error;
         await new Promise((resolve) => setTimeout(resolve, 2_000));
       }

@@ -1,5 +1,6 @@
 // What an agent asks a person to give it (ctx.need): a site its sandbox may reach, an app to connect, a repository
-// GitHub shares with it, another agent it may ask, a variable of its project sandbox. One list for everything a task is
+// GitHub shares with it, another agent it may ask, a variable of its project sandbox, the
+// folder of a person's computer its session works in. One list for everything a task is
 // missing, asked once: the task waits on it, the panel shows it as a list with a button per row, and once a person gave
 // all of it the task comes back with a yes. Kinds are fixed and each target is checked the way ai checks it, so an agent
 // can never ask for something vague («everything», a wildcard) that a person might give without seeing what it is.
@@ -20,6 +21,7 @@ const TARGETS: Readonly<Record<NeedKind, { pattern: RegExp; says: string }>> = {
   repo: { pattern: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/, says: 'a repository as owner/name' },
   agent: { pattern: /^[a-z][a-z0-9-]{1,39}$/, says: 'an agent\'s name, like researcher' },
   variable: { pattern: /^[A-Z_][A-Z0-9_]{0,127}$/, says: 'a variable\'s name, like DATABASE_URL' },
+  folder: { pattern: /^project$/, says: '«project», the folder its session works in' },
 };
 
 const isKind = (kind: string): kind is NeedKind => Object.prototype.hasOwnProperty.call(TARGETS, kind);
@@ -56,5 +58,6 @@ export function needsQuestion(needs: readonly Need[], why: string | undefined): 
   const said = why?.trim().slice(0, WHY_MOST);
   if (said) return said;
   const [only] = needs;
+  if (only?.kind === 'folder' && needs.length === 1) return 'Needs the project\'s folder';
   return needs.length === 1 && only ? `Needs ${only.kind} ${only.target}` : `Needs ${String(needs.length)} permissions`;
 }
